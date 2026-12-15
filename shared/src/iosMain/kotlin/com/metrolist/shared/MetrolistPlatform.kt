@@ -60,10 +60,9 @@ object MetrolistPlatform {
             BlockedContent.refreshAiSlopBlocklist()
         }
         startupScope.launch {
-            val _ =
-                runCatching {
-                    KoinPlatform.getKoin().get<StreamResolver>().prewarm()
-                }
+            runCatching {
+                KoinPlatform.getKoin().get<StreamResolver>().prewarm()
+            }
         }
     }
 

@@ -39,6 +39,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -65,7 +66,6 @@ import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.back
 import com.metrolist.shared.generated.resources.beta_tag
 import com.metrolist.shared.ui.LocalIsTv
-import com.metrolist.shared.ui.components.CollapsingTopAppBar
 import com.metrolist.shared.ui.components.singleLineMarquee
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.settings.LocalSettingsPageHasTopBar
@@ -111,8 +111,13 @@ fun SettingsSubScreen(
                         ),
                 )
             } else {
-                CollapsingTopAppBar(
-                    title = title,
+                LargeFlexibleTopAppBar(
+                    title = {
+                        Text(
+                            text = title,
+                            fontWeight = MaterialTheme.typography.titleLargeEmphasized.fontWeight,
+                        )
+                    },
                     navigationIcon = {
                         IconButton(onClick = onNavigateBack, shapes = IconButtonDefaults.shapes()) {
                             Icon(MetrolistIcons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.back))

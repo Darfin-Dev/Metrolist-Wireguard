@@ -135,11 +135,7 @@ interface PlayerSession {
 
     fun stopAfterCurrentSong(fadeOut: Boolean)
 
-    fun stopAtEndOfPlaylist(fadeOut: Boolean)
-
     fun cancelSleepTimer()
-
-    val addManualCastDevice: ((String) -> Unit)? get() = null
 
     fun startCastDiscovery()
 

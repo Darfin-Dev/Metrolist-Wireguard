@@ -1026,8 +1026,12 @@ internal fun AppleWordAnimation(
                                         maskScale,
                                         maskCache.padPx,
                                         wipeScratch,
-                                        litColor,
-                                        unlitColor,
+                                        maskCache.bandBrush(
+                                            litColor,
+                                            unlitColor,
+                                            (wipeScratch.bandEnd - wipeScratch.bandStart) * maskScale,
+                                        ),
+                                        maskCache.layerPaint,
                                     )
                                 }
                             }

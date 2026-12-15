@@ -94,7 +94,6 @@ class DesktopTokenProvider internal constructor(
         private const val DOWNLOAD_BUFFER_SIZE = 64 * 1024
         private const val MAX_SIDECAR_DOWNLOAD_BYTES = 64L * 1024L * 1024L
         private const val MAX_SIDECAR_RESPONSE_BYTES = 1 * 1024 * 1024
-        private const val MAX_SIDECAR_LOG_LINE = 500
         private const val PROCESS_STOP_TIMEOUT_SECONDS = 1L
         private const val TOKEN_CACHE_TTL_MS = 10L * 60L * 1000L
         private val POT_RESPONSE_JSON = Json { ignoreUnknownKeys = true }
@@ -114,13 +113,9 @@ class DesktopTokenProvider internal constructor(
         get() = pageBoundRuntime?.takeIf { endpoint.managed && (pageBoundFallbackActivated || (!preferSidecar && it.available)) }
     private val activePageBoundRuntime: DesktopPoTokenJavaScriptRuntime?
         get() = selectedPageBoundRuntime?.takeIf { it.available }
-    private val tokenCacheLock = Any()
     private val pageBoundTokens = linkedMapOf<String, CachedPageBoundToken>()
-    private val sidecarTokens = linkedMapOf<String, CachedPageBoundToken>()
     private var cacheVisitorData: String? = null
     private var cacheCookie: String? = null
-    private var sidecarCacheVisitorData: String? = null
-    private var sidecarCacheCookie: String? = null
     private val endpoint = DesktopPoTokenEndpoint.parse(providerUrl)
     private val sidecarClient =
         HttpClient(client.engine) {
@@ -158,24 +153,6 @@ class DesktopTokenProvider internal constructor(
     private var sidecarPlayerCookie: String? = null
     private var sidecarPlayerExpiresAtMs = 0L
 
-    override fun peekCachedPoToken(
-        videoId: String,
-        visitorData: String,
-        cookie: String?,
-    ): PoTokenResult? =
-        synchronized(tokenCacheLock) {
-            val now = nowMs()
-            if (activePageBoundRuntime != null) {
-                if (cacheVisitorData != visitorData || cacheCookie != cookie) return@synchronized null
-                pageBoundTokens.entries.removeAll { now >= it.value.expiresAtMs }
-                pageBoundTokens[videoId]?.result
-            } else {
-                if (sidecarCacheVisitorData != visitorData || sidecarCacheCookie != cookie) return@synchronized null
-                sidecarTokens.entries.removeAll { now >= it.value.expiresAtMs }
-                sidecarTokens[videoId]?.result
-            }
-        }
-
     override suspend fun getPoToken(
         videoId: String,
         visitorData: String,
@@ -191,7 +168,6 @@ class DesktopTokenProvider internal constructor(
                     activePageBoundRuntime?.let { runtime ->
                         return@withLock pageBoundToken(runtime, videoId, visitorData, cookie)
                     }
-                    cachedSidecarToken(videoId, visitorData, cookie)?.let { return@withLock it }
                     if (sidecarFailureCooldown.isCoolingDown(visitorData, cookie)) {
                         return@withLock pageBoundRuntime?.takeIf { endpoint.managed && it.available }?.let {
                             pageBoundFallbackActivated = true
@@ -215,7 +191,7 @@ class DesktopTokenProvider internal constructor(
                             ?.takeIf {
                                 sidecarPlayerVisitorData == visitorData &&
                                     sidecarPlayerCookie == cookie &&
-                                    nowMs() < sidecarPlayerExpiresAtMs
+                                    System.currentTimeMillis() < sidecarPlayerExpiresAtMs
                             }?.let { PotResponse(it, visitorData) }
                     val (playerToken, streamingToken) =
                         coroutineScope {
@@ -228,17 +204,12 @@ class DesktopTokenProvider internal constructor(
                         return@withLock null
                     }
                     sidecarFailureCooldown.reset()
-                    val tokenExpiresAtMs = nowMs() + TOKEN_CACHE_TTL_MS
-                    val entryExpiresAtMs =
-                        if (cachedPlayerToken == null) {
-                            sidecarPlayerRequestToken = playerToken.poToken
-                            sidecarPlayerVisitorData = visitorData
-                            sidecarPlayerCookie = cookie
-                            sidecarPlayerExpiresAtMs = tokenExpiresAtMs
-                            tokenExpiresAtMs
-                        } else {
-                            minOf(tokenExpiresAtMs, sidecarPlayerExpiresAtMs)
-                        }
+                    if (cachedPlayerToken == null) {
+                        sidecarPlayerRequestToken = playerToken.poToken
+                        sidecarPlayerVisitorData = visitorData
+                        sidecarPlayerCookie = cookie
+                        sidecarPlayerExpiresAtMs = System.currentTimeMillis() + TOKEN_CACHE_TTL_MS
+                    }
                     YtLogger.d(
                         TAG,
                         "getPoToken provider=sidecar target=visitor+video elapsed=${Clock.System
@@ -249,17 +220,7 @@ class DesktopTokenProvider internal constructor(
                         playerRequestToken = playerToken.poToken,
                         streamingDataToken = streamingToken.poToken,
                         visitorData = visitorData,
-                    ).also { result ->
-                        synchronized(tokenCacheLock) {
-                            if (sidecarCacheVisitorData != visitorData || sidecarCacheCookie != cookie) {
-                                sidecarTokens.clear()
-                                sidecarCacheVisitorData = visitorData
-                                sidecarCacheCookie = cookie
-                            }
-                            sidecarTokens[videoId] = CachedPageBoundToken(result, entryExpiresAtMs)
-                            while (sidecarTokens.size > 32) sidecarTokens.remove(sidecarTokens.keys.first())
-                        }
-                    }
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -320,7 +281,7 @@ class DesktopTokenProvider internal constructor(
                 pageBoundFailureCooldown.reset()
                 sidecarFailureCooldown.reset()
                 pageBoundIdleJob?.cancel()
-                synchronized(tokenCacheLock) { pageBoundTokens.clear() }
+                pageBoundTokens.clear()
                 pageBoundRuntime?.reset()
                 shutdown()
             }
@@ -331,7 +292,7 @@ class DesktopTokenProvider internal constructor(
         mutex.withLock {
             if (pageBoundRuntime?.available == true) pageBoundFallbackActivated = true
             pageBoundIdleJob?.cancel()
-            synchronized(tokenCacheLock) { pageBoundTokens.clear() }
+            pageBoundTokens.clear()
             resetPageBoundMinter()
             resetSidecarTokenCache()
             pageBoundRuntime?.reset()
@@ -345,12 +306,10 @@ class DesktopTokenProvider internal constructor(
         visitorData: String,
         cookie: String?,
     ): PoTokenResult? {
-        synchronized(tokenCacheLock) {
-            if (cacheVisitorData != visitorData || cacheCookie != cookie) {
-                pageBoundTokens.clear()
-                cacheVisitorData = visitorData
-                cacheCookie = cookie
-            }
+        if (cacheVisitorData != visitorData || cacheCookie != cookie) {
+            pageBoundTokens.clear()
+            cacheVisitorData = visitorData
+            cacheCookie = cookie
         }
         cachedPageBoundToken(videoId)?.let { return it }
         if (!runtime.available || pageBoundFailureCooldown.isCoolingDown(visitorData, cookie)) return null
@@ -382,22 +341,10 @@ class DesktopTokenProvider internal constructor(
         val expiresAtMs: Long,
     )
 
-    private fun cachedPageBoundToken(videoId: String): PoTokenResult? =
-        synchronized(tokenCacheLock) {
-            pageBoundTokens.entries.removeAll { nowMs() >= it.value.expiresAtMs }
-            pageBoundTokens[videoId]?.result
-        }
-
-    private fun cachedSidecarToken(
-        videoId: String,
-        visitorData: String,
-        cookie: String?,
-    ): PoTokenResult? =
-        synchronized(tokenCacheLock) {
-            if (sidecarCacheVisitorData != visitorData || sidecarCacheCookie != cookie) return@synchronized null
-            sidecarTokens.entries.removeAll { nowMs() >= it.value.expiresAtMs }
-            sidecarTokens[videoId]?.result
-        }
+    private fun cachedPageBoundToken(videoId: String): PoTokenResult? {
+        pageBoundTokens.entries.removeAll { nowMs() >= it.value.expiresAtMs }
+        return pageBoundTokens[videoId]?.result
+    }
 
     private suspend fun mintPageBoundToken(
         minter: DesktopPageBoundPoTokenMinter,
@@ -406,10 +353,8 @@ class DesktopTokenProvider internal constructor(
     ): PoTokenResult {
         val playerToken = playerRequestToken ?: minter.generate(visitorData).also { playerRequestToken = it }
         val result = PoTokenResult(playerToken, minter.generate(videoId), visitorData)
-        synchronized(tokenCacheLock) {
-            pageBoundTokens[videoId] = CachedPageBoundToken(result, minter.expiresAtMs)
-            while (pageBoundTokens.size > 32) pageBoundTokens.remove(pageBoundTokens.keys.first())
-        }
+        pageBoundTokens[videoId] = CachedPageBoundToken(result, minter.expiresAtMs)
+        while (pageBoundTokens.size > 32) pageBoundTokens.remove(pageBoundTokens.keys.first())
         return result
     }
 
@@ -435,7 +380,7 @@ class DesktopTokenProvider internal constructor(
                         }
                     }
                 }
-                delay(120_000)
+                delay(5_000)
                 mutex.withLock {
                     resetPageBoundMinter()
                     runtime.reset()
@@ -474,11 +419,6 @@ class DesktopTokenProvider internal constructor(
         sidecarPlayerVisitorData = null
         sidecarPlayerCookie = null
         sidecarPlayerExpiresAtMs = 0L
-        synchronized(tokenCacheLock) {
-            sidecarTokens.clear()
-            sidecarCacheVisitorData = null
-            sidecarCacheCookie = null
-        }
     }
 
     private suspend fun ensureServerRunning(): Boolean {
@@ -592,10 +532,10 @@ class DesktopTokenProvider internal constructor(
                     "--port",
                     endpoint.port.toString(),
                 ).redirectErrorStream(true)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
             val p = pb.start()
             launchedProcess = p
             process = p
-            forwardSidecarOutput(p)
             val deadlineMs = 5_000L
             val pollIntervalMs = 100L
             val startMs = System.currentTimeMillis()
@@ -628,21 +568,6 @@ class DesktopTokenProvider internal constructor(
         }
         YtLogger.w(TAG, "Bundled PO token sidecar exited before it could accept connections")
         return false
-    }
-
-    /** Drains the sidecar's combined output into the redacted playback log; an unread pipe would also block it. */
-    private fun forwardSidecarOutput(process: Process) {
-        Thread {
-            runCatching {
-                process.inputStream.bufferedReader().useLines { lines ->
-                    lines.filter(String::isNotBlank).forEach { YtLogger.d(TAG, "sidecar: ${it.take(MAX_SIDECAR_LOG_LINE)}") }
-                }
-            }
-        }.apply {
-            name = "po-token-sidecar-output"
-            isDaemon = true
-            start()
-        }
     }
 
     /** Rejects bundled placeholders without ELF, Mach-O or PE magic so sidecar download can proceed. */
@@ -725,17 +650,16 @@ class DesktopTokenProvider internal constructor(
             downloadAsset(spec.assetName, download)
             check(sha256(download) == spec.assetSha256) { "Downloaded PO token sidecar failed its SHA-256 check" }
             check(isLikelyNativeBinary(download)) { "Downloaded PO token sidecar is not a native executable" }
-            val _ =
-                runCatching {
-                    Files.move(
-                        download.toPath(),
-                        target.toPath(),
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING,
-                    )
-                }.getOrElse {
-                    Files.move(download.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                }
+            runCatching {
+                Files.move(
+                    download.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }.getOrElse {
+                Files.move(download.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
             if (!target.setExecutable(true) || !target.canExecute()) {
                 YtLogger.w(TAG, "Downloaded PO token sidecar is not executable")
                 null
@@ -811,8 +735,8 @@ class DesktopTokenProvider internal constructor(
         bootstrapScope.cancel()
         process?.let(::stopProcess)
         process = null
-        val _ = runCatching { sidecarClient.close() }
-        val _ = runCatching { client.close() }
+        runCatching { sidecarClient.close() }
+        runCatching { client.close() }
     }
 
     private fun stopProcess(activeProcess: Process) {

@@ -28,5 +28,5 @@ internal fun isOmarchy(
         versionFiles.any(File::isFile)
 
 internal fun openStopOmarchy() {
-    val _ = runCatching { ProcessBuilder("xdg-open", STOP_OMARCHY_URL).start().waitFor(5, TimeUnit.SECONDS) }
+    runCatching { ProcessBuilder("xdg-open", STOP_OMARCHY_URL).start().waitFor(5, TimeUnit.SECONDS) }
 }

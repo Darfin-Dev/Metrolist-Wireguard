@@ -4,7 +4,6 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.playback.MusicPlayer
 import com.metrolist.shared.playback.MusicQueue
-import com.metrolist.shared.playback.PlaybackCrossfadeSkip
 import com.metrolist.shared.playback.playbackCrossfadeGains
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.youtube.playback.PlaybackResource
@@ -12,7 +11,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -34,10 +32,6 @@ internal class DesktopQueueTransitions(
     private var crossfadeJob: Job? = null
     var isCrossfading = false
         private set
-    private val crossfadeSkip = MutableStateFlow<PlaybackCrossfadeSkip?>(null)
-
-    @Volatile
-    private var crossfadeProgress = 0f
     private val pendingEofState = MutableStateFlow(false)
     private var pendingEof: Boolean
         get() = pendingEofState.value
@@ -48,6 +42,7 @@ internal class DesktopQueueTransitions(
     private var targetKey: Long? = null
     private var targetSongId: String? = null
     private var originalSong: SongItem? = null
+    private var originalResource: PlaybackResource? = null
     private var originalInstanceId = 0L
     private var preloadJob: Job? = null
     private var preloadToken: MusicPlayer.PlaybackPreloadToken? = null
@@ -85,13 +80,6 @@ internal class DesktopQueueTransitions(
         if (!isCrossfading || outgoing.id != videoId || originalInstanceId != instanceId) return null
         cancel()
         return outgoing
-    }
-
-    // Skipping during a fade finishes it quickly and keeps the incoming track playing instead of restarting it.
-    fun finishCrossfadeForSkip(): Boolean {
-        if (!isCrossfading || crossfadeJob?.isActive != true || !player.isPlaying.value || player.nextPlayerFailed) return false
-        crossfadeSkip.compareAndSet(null, PlaybackCrossfadeSkip(crossfadeProgress, System.nanoTime() / 1_000_000L))
-        return true
     }
 
     fun acceptsPlaybackEvent(instanceId: Long): Boolean {
@@ -148,7 +136,7 @@ internal class DesktopQueueTransitions(
                     startPlaying = startPlaying,
                     beforeResume = {
                         queue.getNext()
-                        player.setCurrentSong(song)
+                        player.setCurrentSong(song, resource)
                     },
                 )
             ) {
@@ -202,14 +190,7 @@ internal class DesktopQueueTransitions(
                 val context = currentCoroutineContext()
                 val token =
                     withContext(Dispatchers.IO) {
-                        player.prepareNextTrack(
-                            resource,
-                            instanceId,
-                            videoId,
-                            startPaused = true,
-                            shouldCommit = { context.isActive },
-                            song = next,
-                        )
+                        player.prepareNextTrack(resource, instanceId, videoId, startPaused = true, shouldCommit = { context.isActive })
                     } ?: return@launch
                 if (!allowed() || !hasCurrentTarget() || player.currentPlaybackInstanceId != instanceId) {
                     player.cancelNext()
@@ -231,62 +212,22 @@ internal class DesktopQueueTransitions(
         fadeDurationMs: Long,
     ) {
         player.setCrossfadeSampling(fadeDurationMs)
-        // A new fade waits for the previous outgoing tail so it is not cut off.
-        combine(
-            player.currentPosition,
-            player.duration,
-            player.playbackSpeed,
-            player.isPlaying,
-            player.fadingOutSongId,
-        ) { position, duration, speed, playing, fadingOutSongId ->
-            playing && fadingOutSongId == null && desktopRemainingOutputMs(position, duration, speed) <= fadeDurationMs
+        combine(player.currentPosition, player.duration, player.playbackSpeed, player.isPlaying) { position, duration, speed, playing ->
+            playing && desktopRemainingOutputMs(position, duration, speed) <= fadeDurationMs
         }.first { it }
         if (!allowed() || !hasCurrentTarget() || preloadToken != token || !player.isPreloadedNextActive(token)) {
             player.setCrossfadeSampling(null)
             return
         }
         originalSong = player.currentSong.value
+        originalResource = player.currentPlaybackResource.value
         originalInstanceId = player.currentPlaybackInstanceId
-        crossfadeSkip.value = null
-        crossfadeProgress = 0f
         isCrossfading = true
         player.isCrossfading = true
         video.stopVideo()
         player.setNextVolume(0f)
         if (!player.startNextPlayback(token)) {
             abortCrossfade()
-            return
-        }
-        // The incoming song becomes current as soon as it starts; the outgoing player then fades out on its own clock.
-        // Podcast SponsorBlock skips seek the current episode, which would cut the fade short, so a fade from or into an
-        // episode keeps the swap at the fade's end.
-        if (!pendingEof && crossfadeSkip.value == null && originalSong?.isPodcast != true && !next.isPodcast &&
-            player.swapToNext(
-                token,
-                resource,
-                initialTransitionGain = 0f,
-                // A natural end clears the playback intent before the end-of-file handler runs.
-                startPlaying = player.wantsPlayback || player.currentPlaybackReachedEnd,
-                fadeOutDurationMs = fadeDurationMs,
-                beforeResume = {
-                    queue.getNext()
-                    player.setCurrentSong(next)
-                },
-            )
-        ) {
-            preloadToken = null
-            preloadSong = null
-            preloadResource = null
-            targetKey = null
-            targetSongId = null
-            onSongChanged(next, resource, originalSong?.id)
-            player.setNextVolume(0f)
-            player.setCrossfadeSampling(null)
-            isCrossfading = false
-            player.isCrossfading = false
-            originalSong = null
-            originalInstanceId = 0L
-            crossfadeJob = null
             return
         }
         val startPosition = player.currentPosition.value
@@ -300,40 +241,21 @@ internal class DesktopQueueTransitions(
             val sampledPosition = player.currentPosition.value
             val sampledPlaying = player.isPlaying.value
             progress = maxOf(progress, clock.sample(sampledPosition, player.playbackSpeed.value, sampledPlaying, pendingEof))
-            crossfadeSkip.value?.let { progress = maxOf(progress, it.progress(System.nanoTime() / 1_000_000L, sampledPlaying)) }
-            crossfadeProgress = progress
             if (sampledPlaying || pendingEof) {
                 val (outgoingGain, incomingGain) = playbackCrossfadeGains(progress)
                 player.setTransitionVolume(outgoingGain * 100f)
                 player.setNextVolume(incomingGain * 100f)
             }
-            if (progress < 1f && crossfadeSkip.value != null) {
-                // A skip ramps on wall-clock frames, so it finishes even if the outgoing clock stalls.
-                delay(16L)
-            } else if (progress < 1f) {
+            if (progress < 1f) {
                 combine(
                     player.currentPosition,
                     player.isPlaying,
                     player.playbackStateChanges,
                     pendingEofState,
-                    crossfadeSkip,
-                ) { position, playing, _, eof, skip ->
-                    position != sampledPosition || playing != sampledPlaying || eof || skip != null || player.nextPlayerFailed
+                ) { position, playing, _, eof ->
+                    position != sampledPosition || playing != sampledPlaying || eof || player.nextPlayerFailed
                 }.first { it }
             }
-        }
-        // Gains apply when PCM is queued, so keep the muted outgoing player until its queued audio has played; pauses hold the wait.
-        var drainMs = player.queuedOutputMs().coerceAtMost(1_000L)
-        var drainTickMs = System.nanoTime() / 1_000_000L
-        while (drainMs > 0 && !pendingEof) {
-            delay(16L)
-            val nowMs = System.nanoTime() / 1_000_000L
-            if (player.isPlaying.value) drainMs -= nowMs - drainTickMs
-            drainTickMs = nowMs
-        }
-        if (!allowed() || !hasCurrentTarget() || !player.isPreloadedNextActive(token) || player.nextPlayerFailed) {
-            abortCrossfade()
-            return
         }
         val promoted =
             player.swapToNext(
@@ -342,7 +264,7 @@ internal class DesktopQueueTransitions(
                 startPlaying = pendingEof || player.wantsPlayback,
                 beforeResume = {
                     queue.getNext()
-                    player.setCurrentSong(next)
+                    player.setCurrentSong(next, resource)
                 },
             )
         if (!promoted) {
@@ -358,22 +280,22 @@ internal class DesktopQueueTransitions(
         player.setTransitionVolume(100f)
         player.setNextVolume(0f)
         player.setCrossfadeSampling(null)
-        crossfadeSkip.value = null
         isCrossfading = false
         player.isCrossfading = false
         originalSong = null
+        originalResource = null
         originalInstanceId = 0L
         pendingEof = false
     }
 
     private fun resetCrossfade() {
-        crossfadeSkip.value = null
         isCrossfading = false
         player.isCrossfading = false
         player.setCrossfadeSampling(null)
         crossfadeJob = null
-        originalSong?.let { player.setCurrentSong(it) }
+        originalSong?.let { player.setCurrentSong(it, originalResource) }
         originalSong = null
+        originalResource = null
         originalInstanceId = 0L
         video.updateVideoAudioRouting()
     }

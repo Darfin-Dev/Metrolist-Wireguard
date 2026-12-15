@@ -65,19 +65,18 @@ object NativeMemoryTrimmer {
 
     fun limitArenasByReexec() {
         if (!Platform.isLinux() || System.getenv(ARENA_ENV) != null) return
-        val _ =
-            runCatching {
-                fun nulSeparated(path: String) = File(path).readText().split('\u0000').filter(String::isNotEmpty)
-                val argv = nulSeparated("/proc/self/cmdline")
-                if (argv.isEmpty()) return
-                val env = nulSeparated("/proc/self/environ") + "$ARENA_ENV=$LINUX_ARENA_LIMIT"
-                val libc = Native.load(Platform.C_LIBRARY_NAME, LinuxAllocator::class.java)
-                // Descriptors the JVM already opened (jars) must not leak into the new image; stdio stays.
-                libc.close_range(3, -1, CLOSE_RANGE_CLOEXEC)
-                // Resolve the link so the process name (comm) stays the launcher's, not "exe".
-                val executable = File("/proc/self/exe").toPath().toRealPath().toString()
-                libc.execve(executable, argv.toTypedArray(), env.toTypedArray())
-            }
+        runCatching {
+            fun nulSeparated(path: String) = File(path).readText().split('\u0000').filter(String::isNotEmpty)
+            val argv = nulSeparated("/proc/self/cmdline")
+            if (argv.isEmpty()) return
+            val env = nulSeparated("/proc/self/environ") + "$ARENA_ENV=$LINUX_ARENA_LIMIT"
+            val libc = Native.load(Platform.C_LIBRARY_NAME, LinuxAllocator::class.java)
+            // Descriptors the JVM already opened (jars) must not leak into the new image; stdio stays.
+            libc.close_range(3, -1, CLOSE_RANGE_CLOEXEC)
+            // Resolve the link so the process name (comm) stays the launcher's, not "exe".
+            val executable = File("/proc/self/exe").toPath().toRealPath().toString()
+            libc.execve(executable, argv.toTypedArray(), env.toTypedArray())
+        }
     }
 
     fun initialize() {
@@ -96,7 +95,7 @@ object NativeMemoryTrimmer {
                 ),
             ) {
                 withContext(Dispatchers.IO) {
-                    val _ = runCatching { trimAction?.invoke() }
+                    runCatching { trimAction?.invoke() }
                 }
             }
         }

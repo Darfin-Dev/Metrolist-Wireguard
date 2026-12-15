@@ -15,43 +15,10 @@ import androidx.media3.exoplayer.audio.ForwardingAudioOutput
 import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 
 internal class AudioPositionDiagnostics {
-    @Volatile private var audioTrack: AudioTrack? = null
-
-    @Volatile private var activeOutput: ActiveOutput? = null
-
-    // Kept after release so a failure reported after Media3 drops the track still knows its mode.
-    @Volatile var lastOutputOffloaded: Boolean = false
+    @Volatile var details: Map<String, String> = emptyMap()
         private set
 
-    private class ActiveOutput(
-        val track: AudioTrack,
-        val config: AudioOutputProvider.OutputConfig,
-        val output: AudioOutput,
-    ) {
-        var lastPositionUs: Long = Long.MIN_VALUE
-
-        var lastPositionNs: Long = Long.MIN_VALUE
-    }
-
-    val details: Map<String, String>
-        get() {
-            val current = activeOutput ?: return emptyMap()
-            val (positionUs, sampleNs) =
-                synchronized(current) {
-                    if (current.lastPositionUs == Long.MIN_VALUE) return emptyMap()
-                    current.lastPositionUs to current.lastPositionNs
-                }
-            return runCatching {
-                snapshot(
-                    track = current.track,
-                    config = current.config,
-                    timestamp = AudioTimestamp(),
-                    positionUs = positionUs,
-                    nowNs = sampleNs,
-                    outputSpeed = current.output.playbackParameters.speed,
-                )
-            }.getOrElse { mapOf("audioPositionDiagnosticError" to it.javaClass.simpleName) }
-        }
+    @Volatile private var audioTrack: AudioTrack? = null
 
     fun playbackHeadPosition(): Long? =
         audioTrack?.let { track ->
@@ -69,34 +36,32 @@ internal class AudioPositionDiagnostics {
     ): AudioOutputProvider =
         object : ForwardingAudioOutputProvider(provider) {
             override fun getAudioOutput(config: AudioOutputProvider.OutputConfig): AudioOutput {
-                // Set before creation so an offloaded init failure is still attributed to offload.
-                lastOutputOffloaded = config.isOffload
                 val platformOutput = super.getAudioOutput(config)
                 val track = (platformOutput as? AudioTrackAudioOutput)?.audioTrack ?: return platformOutput
                 audioTrack = track
                 val diagnosticOutput =
                     onOutputEvent?.let { DiagnosticAudioOutput(platformOutput, config, it, onOutputSignal = onOutputSignal) }
                         ?: platformOutput
-                val timestampOutput =
+                val output =
                     if (Util.isEncodingLinearPcm(config.encoding) && !config.isOffload && !config.isTunneling) {
                         TimestampAudioOutput(
                             diagnosticOutput,
                             Util.getPcmFrameSize(config.encoding, track.channelCount),
                             track::getTimestamp,
+                            { track.routedDevice?.id },
                         )
                     } else {
-                        null
+                        diagnosticOutput
                     }
-                val output = timestampOutput ?: diagnosticOutput
-                val active = ActiveOutput(track, config, output)
-                activeOutput = active
+                details = emptyMap()
                 return object : ForwardingAudioOutput(output) {
+                    private var lastSampleNs = Long.MIN_VALUE
+                    private val timestamp = AudioTimestamp()
+
                     @Volatile private var released = false
                     private val routingListener =
                         AudioRouting.OnRoutingChangedListener {
                             if (!released) {
-                                // Increment before reading routedDevice so a vendor getter failure still invalidates the anchor.
-                                timestampOutput?.onRoutingChanged()
                                 try {
                                     onOutputSignal(track.routedDevice.outputSignal())
                                 } catch (_: RuntimeException) {
@@ -111,9 +76,12 @@ internal class AudioPositionDiagnostics {
 
                     override fun getPositionUs(): Long {
                         val positionUs = super.getPositionUs()
-                        synchronized(active) {
-                            active.lastPositionUs = positionUs
-                            active.lastPositionNs = System.nanoTime()
+                        val nowNs = System.nanoTime()
+                        if (lastSampleNs == Long.MIN_VALUE || nowNs - lastSampleNs >= 1_000_000_000L) {
+                            lastSampleNs = nowNs
+                            details =
+                                runCatching { snapshot(track, config, timestamp, positionUs, nowNs, playbackParameters.speed) }
+                                    .getOrElse { mapOf("audioPositionDiagnosticError" to it.javaClass.simpleName) }
                         }
                         return positionUs
                     }
@@ -122,7 +90,7 @@ internal class AudioPositionDiagnostics {
                         released = true
                         track.removeOnRoutingChangedListener(routingListener)
                         if (audioTrack === track) audioTrack = null
-                        if (activeOutput === active) activeOutput = null
+                        details = emptyMap()
                         super.release()
                     }
                 }

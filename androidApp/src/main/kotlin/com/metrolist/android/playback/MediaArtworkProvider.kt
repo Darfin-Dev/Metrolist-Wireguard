@@ -40,7 +40,6 @@ import java.util.concurrent.ConcurrentHashMap
 private const val CURRENT_ARTWORK_TARGET_PX = 512
 private const val CURRENT_ARTWORK_UPGRADE_TIMEOUT_MS = 4_000L
 private const val CURRENT_ARTWORK_RETRY_INTERVAL_MS = 30_000L
-private const val SQUARE_ARTWORK_PARAMETER = "square"
 
 internal fun mediaArtworkUri(
     context: Context,
@@ -60,19 +59,6 @@ internal fun mediaArtworkUri(
     return artworkContentUri(packageName, canonicalArtworkUrl(url), url)
 }
 
-/** Asks the provider for a center square crop of [uri]. URIs of other providers are returned unchanged. */
-internal fun squareMediaArtworkUri(
-    packageName: String,
-    uri: Uri,
-): Uri =
-    if (uri.authority == artworkAuthority(packageName)) {
-        uri.buildUpon().appendQueryParameter(SQUARE_ARTWORK_PARAMETER, "true").build()
-    } else {
-        uri
-    }
-
-private fun artworkAuthority(packageName: String) = "$packageName.media-artwork"
-
 private fun artworkContentUri(
     packageName: String,
     key: String,
@@ -82,7 +68,7 @@ private fun artworkContentUri(
     return Uri
         .Builder()
         .scheme("content")
-        .authority(artworkAuthority(packageName))
+        .authority("$packageName.media-artwork")
         .appendPath("artwork")
         .appendQueryParameter("key", key)
         .build()
@@ -187,8 +173,6 @@ class MediaArtworkProvider : ContentProvider() {
                         }
                     }
                 }
-            }.let { artwork ->
-                if (uri.getBooleanQueryParameter(SQUARE_ARTWORK_PARAMETER, false)) artwork.squareArtwork(appContext) else artwork
             }
         } catch (error: Exception) {
             throw FileNotFoundException().apply { initCause(error) }
@@ -207,7 +191,7 @@ class MediaArtworkProvider : ContentProvider() {
             try {
                 context.imageLoader.diskCache
             } catch (error: CancellationException) {
-                retainedArtwork?.let { val _ = runCatching { it.descriptor.close() } }
+                retainedArtwork?.let { runCatching { it.descriptor.close() } }
                 throw error
             } catch (error: Exception) {
                 return retainedArtwork?.descriptor ?: throw error
@@ -312,40 +296,6 @@ private fun Image.openArtworkBitmap(context: Context): ParcelFileDescriptor {
     }
 }
 
-// Car grid cells fit the whole image, so a wide video or artist image would show as a thin strip.
-private fun ParcelFileDescriptor.squareArtwork(context: Context): ParcelFileDescriptor {
-    try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFileDescriptor(fileDescriptor, null, bounds)
-        val width = bounds.outWidth
-        val height = bounds.outHeight
-        if (width <= 0 || height <= 0 || width == height) return this
-        var sampleSize = 1
-        while (minOf(width, height) / (sampleSize * 2) >= CURRENT_ARTWORK_TARGET_PX) sampleSize *= 2
-        val decoded =
-            BitmapFactory.decodeFileDescriptor(fileDescriptor, null, BitmapFactory.Options().apply { inSampleSize = sampleSize })
-                ?: return this
-        val side = minOf(decoded.width, decoded.height)
-        val square = Bitmap.createBitmap(decoded, (decoded.width - side) / 2, (decoded.height - side) / 2, side, side)
-        val file = File.createTempFile("media-artwork-", ".png", context.cacheDir)
-        try {
-            file.outputStream().use { output ->
-                if (!square.compress(Bitmap.CompressFormat.PNG, 100, output)) return this
-            }
-            val cropped = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            val _ = runCatching { close() }
-            return cropped
-        } finally {
-            file.delete()
-            if (square !== decoded) square.recycle()
-            decoded.recycle()
-        }
-    } catch (_: Exception) {
-        // An uncropped cover is still better than no cover.
-        return this
-    }
-}
-
 private data class SizedArtwork(
     val descriptor: ParcelFileDescriptor,
     val detail: Int,
@@ -388,14 +338,14 @@ private fun findCurrentArtwork(
                 // Open the descriptor before releasing the snapshot so eviction cannot race the open.
                 val candidate = it.data.toFile().openSizedArtwork(maxOf(minimumDetail, bestDetail + 1))
                 if (candidate != null) {
-                    best?.let { val _ = runCatching { it.descriptor.close() } }
+                    best?.let { runCatching { it.descriptor.close() } }
                     best = candidate
                 }
             }
         }
         return best
     } catch (error: CancellationException) {
-        best?.let { val _ = runCatching { it.descriptor.close() } }
+        best?.let { runCatching { it.descriptor.close() } }
         throw error
     } catch (_: IOException) {
         return best
@@ -428,10 +378,10 @@ private suspend fun preferCurrentArtwork(
     try {
         if (!shouldUpgrade()) return fallback
         val upgraded = upgrade() ?: return fallback
-        val _ = runCatching { fallback.close() }
+        runCatching { fallback.close() }
         return upgraded
     } catch (error: CancellationException) {
-        val _ = runCatching { fallback.close() }
+        runCatching { fallback.close() }
         throw error
     } catch (_: Exception) {
         // A failed quality upgrade must not hide an already readable cover.

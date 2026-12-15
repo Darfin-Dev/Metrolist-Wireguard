@@ -61,7 +61,7 @@ object DesktopCrashRecovery {
 
     private val shareScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    fun install(onFailure: (Throwable) -> Unit) {
+    fun install() {
         val fallback =
             Thread.getDefaultUncaughtExceptionHandler() ?: Thread.UncaughtExceptionHandler { _, error ->
                 System.err.println(redactCrashReport(error.stackTraceToString()))
@@ -69,8 +69,14 @@ object DesktopCrashRecovery {
             }
         Thread.setDefaultUncaughtExceptionHandler(
             FatalCrashHandler(fallback) { thread, error ->
-                onFailure(error)
-                val report = createReport(thread, error)
+                val report =
+                    CrashReport.create(
+                        BuildConfig.APP_VERSION,
+                        "${System.getProperty(
+                            "os.name",
+                        )} ${System.getProperty("os.version")} ${System.getProperty("os.arch")} / ${thread.name}",
+                        error,
+                    )
                 handoffDesktopCrash(report, store, { prompt(report.text) }, ::desktopRestartCommand) { command ->
                     ProcessBuilder(command).prepareDesktopRelaunch().inheritIO().start()
                 }
@@ -78,24 +84,6 @@ object DesktopCrashRecovery {
             },
         )
     }
-
-    fun saveRecoveredFailure(error: Throwable) {
-        runCatching { store.save(createReport(Thread.currentThread(), error), markPending = false) }
-            .onFailure {
-                System.err.println(redactCrashReport(error.stackTraceToString()))
-                System.err.println("[CrashRecovery] Could not save recovered failure: ${it.javaClass.simpleName}")
-            }
-    }
-
-    private fun createReport(
-        thread: Thread,
-        error: Throwable,
-    ): CrashReport =
-        CrashReport.create(
-            BuildConfig.APP_VERSION,
-            "${System.getProperty("os.name")} ${System.getProperty("os.version")} ${System.getProperty("os.arch")} / ${thread.name}",
-            error,
-        )
 
     private fun label(resource: StringResource) = runBlocking { getString(resource) }
 
@@ -225,7 +213,7 @@ object DesktopCrashRecovery {
         if (WaylandScale.isNativeWaylandActive()) {
             // Swing is headless under native Wayland, so save through the file portal.
             shareScope.launch {
-                val _ = runCatching { saveDesktopFile(label(Res.string.crash_share_title), "metrolist-crash", "txt")?.writeText(report) }
+                runCatching { saveDesktopFile(label(Res.string.crash_share_title), "metrolist-crash", "txt")?.writeText(report) }
             }
             return
         }

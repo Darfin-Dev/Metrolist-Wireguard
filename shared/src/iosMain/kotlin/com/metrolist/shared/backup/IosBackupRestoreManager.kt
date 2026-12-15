@@ -151,9 +151,6 @@ class IosBackupRestoreManager(
             val staging = stagingPath.toPath()
             val fs = FileSystem.SYSTEM
             try {
-                fs.read(sourcePath.toPath()) { readBitChordBackupOrNull() }?.let {
-                    return@withContext Result.success(database.importForeignLibrary(it))
-                }
                 fs.createDirectories(staging)
                 val (sourceSize, header) =
                     fileSeekableSource(sourcePath).use { source ->
@@ -246,7 +243,7 @@ class IosBackupRestoreManager(
                     databases.firstNotNullOfOrNull { candidate ->
                         runCatching {
                             BundledSQLiteDriver().open(candidate).use { connection ->
-                                connection.readForeignLibraryOrNull()
+                                connection.takeIf { it.detectForeignLibraryFamily() != null }?.readForeignLibrary()
                             }
                         }.getOrNull()
                     } ?: throw UnsupportedForeignLibraryException()
@@ -264,7 +261,7 @@ class IosBackupRestoreManager(
             } catch (error: Exception) {
                 Result.failure(error)
             } finally {
-                val _ = runCatching { fs.deleteRecursively(staging, mustExist = false) }
+                runCatching { fs.deleteRecursively(staging, mustExist = false) }
             }
         }
 
@@ -275,6 +272,7 @@ class IosBackupRestoreManager(
         try {
             val library =
                 BundledSQLiteDriver().open(path).use { connection ->
+                    if (connection.detectForeignLibraryFamily() == null) throw UnsupportedForeignLibraryException()
                     connection.readForeignLibrary()
                 }
             Result.success(database.importForeignLibrary(library))

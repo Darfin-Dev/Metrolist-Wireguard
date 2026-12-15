@@ -4,7 +4,6 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -29,9 +28,10 @@ private const val SILENCE_ANALYSIS_MAX_WINDOWS = 54_000
 
 @OptIn(ExperimentalForeignApi::class)
 internal suspend fun analyzeIosSilenceMap(fileUrl: String): List<SilenceInterval> =
-    withContext(Dispatchers.IO) {
+    withContext(Dispatchers.Default) {
         val url = NSURL.URLWithString(fileUrl)?.takeIf { it.isFileURL() } ?: return@withContext emptyList()
         val asset = AVURLAsset(uRL = url, options = null)
+        if (asset.tracksWithMediaType(AVMediaTypeAudio).isEmpty()) return@withContext emptyList()
         val track = asset.tracksWithMediaType(AVMediaTypeAudio).firstOrNull() as? AVAssetTrack ?: return@withContext emptyList()
         val reader = AVAssetReader(asset = asset, error = null)
         val output =
@@ -53,7 +53,6 @@ internal suspend fun analyzeIosSilenceMap(fileUrl: String): List<SilenceInterval
         if (!reader.startReading()) return@withContext emptyList()
 
         val rmsWindows = ArrayList<Float>()
-        var bytes = ByteArray(0)
         var windowSquares = 0.0
         var windowSamples = 0
         try {
@@ -64,7 +63,7 @@ internal suspend fun analyzeIosSilenceMap(fileUrl: String): List<SilenceInterval
                     val blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) ?: continue
                     val dataLength = CMBlockBufferGetDataLength(blockBuffer).toInt()
                     if (dataLength <= 0) continue
-                    if (bytes.size < dataLength) bytes = ByteArray(dataLength)
+                    val bytes = ByteArray(dataLength)
                     val copyStatus =
                         bytes.usePinned { pinned ->
                             CMBlockBufferCopyDataBytes(blockBuffer, 0uL, dataLength.toULong(), pinned.addressOf(0))

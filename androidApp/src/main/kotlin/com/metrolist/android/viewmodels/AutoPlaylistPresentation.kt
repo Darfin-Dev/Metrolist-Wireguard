@@ -40,7 +40,7 @@ internal data class AutoPlaylistPresentationInput(
     val topDirection: SortDirection,
     val reorder: Boolean = false,
     val likedSongRecency: List<String> = emptyList(),
-    val playbackValues: Map<String, Long> = emptyMap(),
+    val listeningTimes: Map<String, Long> = emptyMap(),
     val downloadFilter: DownloadPlaylistFilterState = DownloadPlaylistFilterState(),
     val cachedCustomOrder: List<String> = emptyList(),
     val artistAliases: Map<String, String> =
@@ -53,7 +53,7 @@ internal data class AutoPlaylistPresentationInput(
 
 internal fun AutoPlaylistPresentationInput.withSongSorting(
     locked: Boolean,
-    playbackValues: Map<String, Long>,
+    listeningTimes: () -> Map<String, Long>,
 ): AutoPlaylistPresentationInput =
     copy(
         reorder =
@@ -62,7 +62,7 @@ internal fun AutoPlaylistPresentationInput.withSongSorting(
                 "cached" -> collectionSort.isReordering(locked, true)
                 else -> false
             },
-        playbackValues = playbackValues,
+        listeningTimes = if (playlistSort == PlaylistSongSort.LISTENING_TIME) listeningTimes() else emptyMap(),
     )
 
 internal suspend fun prepareAutoPlaylistSongs(
@@ -112,16 +112,14 @@ internal suspend fun prepareAutoPlaylistSongs(
                                 playlistSort,
                                 playlistDirection,
                                 likedSongRecency,
-                                playbackValues,
+                                listeningTimes,
                             )
                         }
                     ordered.filterForPlaylistSearch(query)
                 }
 
-                "uploaded", "podcasts", "SE" -> {
-                    songs
-                        .sortedForPlaylist(playlistSort, playlistDirection, playbackValues = playbackValues)
-                        .filterForPlaylistSearch(query)
+                "uploaded" -> {
+                    songs.sortedForPlaylist(playlistSort, playlistDirection, listeningTimes = listeningTimes).filterForPlaylistSearch(query)
                 }
 
                 else -> {

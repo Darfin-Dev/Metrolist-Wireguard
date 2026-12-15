@@ -8,7 +8,6 @@
 package com.metrolist.shared.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,8 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -33,17 +30,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -57,25 +48,15 @@ import com.metrolist.shared.generated.resources.already_in_playlist
 import com.metrolist.shared.generated.resources.cancel
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.create_playlist
+import com.metrolist.shared.generated.resources.done
 import com.metrolist.shared.generated.resources.playlist_update_failed
-import com.metrolist.shared.generated.resources.save
-import com.metrolist.shared.generated.resources.search
-import com.metrolist.shared.generated.resources.search_no_results
 import com.metrolist.shared.generated.resources.song_count
-import com.metrolist.shared.model.PlaylistPickerSort
 import com.metrolist.shared.model.sortedForPlaylistPicker
-import com.metrolist.shared.settings.LibraryContentSort
 import com.metrolist.shared.settings.LibraryFilterType
 import com.metrolist.shared.settings.Settings
-import com.metrolist.shared.state.SongMetadataState
-import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.theme.ComponentShapes
-import com.metrolist.shared.ui.tv.RequestTvFocus
-import com.metrolist.shared.ui.tv.tvFocusHighlight
 import com.metrolist.shared.ui.utils.DragScrollableColumn
-import com.metrolist.shared.utils.containsNormalized
-import com.metrolist.shared.utils.normalizeForSearch
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -88,6 +69,7 @@ internal fun PlaylistChooser(
     onDismiss: () -> Unit,
     onChoosePlaylist: (Playlist) -> Unit,
     selectedIds: Set<String>,
+    completedIds: Set<String>,
     failedIds: Set<String>,
     onAdd: () -> Unit,
     modifier: Modifier = Modifier,
@@ -96,17 +78,10 @@ internal fun PlaylistChooser(
     failed: Boolean = false,
     sheet: Boolean = false,
     readOnlyPlaylists: List<Playlist> = emptyList(),
-    removableIds: Set<String> = emptySet(),
 ) {
     val sort = Settings.shared.playlistPickerSort
     val direction = Settings.shared.playlistPickerSortDirection
     val librarySorting = Settings.shared.librarySorting(LibraryFilterType.PLAYLISTS)
-    val lastPlays =
-        if (sort == PlaylistPickerSort.LIBRARY && librarySorting.sort == LibraryContentSort.RECENTLY_PLAYED) {
-            SongMetadataState.playlistLastPlays().orEmpty()
-        } else {
-            emptyMap()
-        }
     val manualOrder = Settings.shared.libraryManualOrder
     val inPickerOrder: (List<Playlist>) -> List<Playlist> = { list ->
         list.sortedForPlaylistPicker(
@@ -119,13 +94,12 @@ internal fun PlaylistChooser(
             id = { it.playlist.browseId ?: it.id },
             librarySorting = librarySorting,
             manualOrder = manualOrder,
-            lastPlays = lastPlays,
             playtime = { playtimes[it.id] },
         )
     }
     // Read-only rows follow every selectable playlist, each group in the picker's order.
     val sortedPlaylists =
-        remember(playlists, readOnlyPlaylists, sort, direction, librarySorting, lastPlays, manualOrder, playtimes) {
+        remember(playlists, readOnlyPlaylists, sort, direction, librarySorting, manualOrder, playtimes) {
             inPickerOrder(playlists) + inPickerOrder(readOnlyPlaylists)
         }
     PlaylistChooserContent(
@@ -142,6 +116,7 @@ internal fun PlaylistChooser(
         onDismiss = onDismiss,
         onChoosePlaylist = { id -> playlists.firstOrNull { it.id == id }?.let(onChoosePlaylist) },
         selectedIds = selectedIds,
+        completedIds = completedIds,
         failedIds = failedIds,
         onAdd = onAdd,
         modifier = modifier,
@@ -150,7 +125,6 @@ internal fun PlaylistChooser(
         failed = failed,
         sheet = sheet,
         readOnlyIds = remember(readOnlyPlaylists) { readOnlyPlaylists.mapTo(mutableSetOf()) { it.id } },
-        removableIds = removableIds,
     )
 }
 
@@ -170,48 +144,22 @@ fun PlaylistChooserContent(
     onDismiss: () -> Unit,
     onChoosePlaylist: (String) -> Unit,
     selectedIds: Set<String>,
+    completedIds: Set<String>,
     failedIds: Set<String>,
     onAdd: () -> Unit,
     modifier: Modifier = Modifier,
     onCreatePlaylist: (() -> Unit)? = null,
     busy: Boolean = false,
     failed: Boolean = false,
+    disabledIds: Set<String> = emptySet(),
     // Shown for membership only: greyed out and never selectable.
     readOnlyIds: Set<String> = emptySet(),
-    // Already contain the song and start checked; confirming with one unchecked removes the song from it.
-    removableIds: Set<String> = emptySet(),
     onCancel: (() -> Unit)? = null,
     statusContent: @Composable () -> Unit = {},
     // A bottom sheet dismisses by drag, back or scrim, so it drops the close button and fills its full height.
     sheet: Boolean = false,
 ) {
-    var searchOpen by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
-    val orderedPlaylists =
-        remember(playlists, membership, readOnlyIds) {
-            // Keep the picker sort within each group, including when membership loads after the list.
-            playlists.sortedWith(compareBy<PlaylistChoice> { it.id in readOnlyIds }.thenByDescending { it.id in membership })
-        }
-    val visiblePlaylists =
-        remember(orderedPlaylists, query) {
-            val term = query.trim().normalizeForSearch()
-            if (term.isEmpty()) orderedPlaylists else orderedPlaylists.filter { it.title.containsNormalized(term) }
-        }
-    val isTv = LocalIsTv.current
-    val chooserModifier =
-        if (isTv) {
-            val focusRequester = remember { FocusRequester() }
-            if (!busy) RequestTvFocus(focusRequester)
-            // Keep the D-pad on the chooser controls instead of the sheet's scrim and drag handle.
-            modifier
-                .focusRequester(focusRequester)
-                .focusProperties { onExit = { cancelFocusChange() } }
-                .focusGroup()
-        } else {
-            modifier
-        }
-    Column(chooserModifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth()) {
         Row(
             modifier =
                 Modifier
@@ -263,26 +211,9 @@ fun PlaylistChooserContent(
 
         statusContent()
 
-        InlineSearchRow(
-            isSearchOpen = searchOpen,
-            query = query,
-            onQueryChange = {
-                query = it
-                listState.requestScrollToItem(0)
-            },
-            onClose = {
-                query = ""
-                searchOpen = false
-            },
-            onSearchToggle = { searchOpen = true },
-            placeholder = stringResource(Res.string.search),
-            modifier = Modifier.padding(horizontal = 16.dp),
-        ) {
-            PlaylistPickerOrderControls()
-        }
+        PlaylistPickerOrderControls(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 
         DragScrollableColumn(
-            state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f, fill = sheet),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -312,17 +243,7 @@ fun PlaylistChooserContent(
                 }
             }
 
-            if (query.isNotBlank() && playlists.isNotEmpty() && visiblePlaylists.isEmpty()) {
-                item {
-                    Text(
-                        text = stringResource(Res.string.search_no_results),
-                        modifier = Modifier.padding(16.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            itemsIndexed(visiblePlaylists, key = { _, playlist -> playlist.id }) { index, playlist ->
+            itemsIndexed(playlists, key = { _, playlist -> playlist.id }) { index, playlist ->
                 val containsSongs = playlist.id in membership
                 val readOnly = playlist.id in readOnlyIds
                 val contentModifier = if (readOnly) Modifier.alpha(READ_ONLY_CONTENT_ALPHA) else Modifier
@@ -341,11 +262,19 @@ fun PlaylistChooserContent(
                             title = { Text(playlist.title, modifier = contentModifier) },
                             description = {
                                 val description =
-                                    if (playlist.id in failedIds) {
-                                        stringResource(Res.string.playlist_update_failed)
-                                    } else {
-                                        playlist.songCount?.let { pluralStringResource(Res.plurals.song_count, it, it) }
-                                            ?: playlist.author
+                                    when (playlist.id) {
+                                        in failedIds -> {
+                                            stringResource(Res.string.playlist_update_failed)
+                                        }
+
+                                        in completedIds -> {
+                                            stringResource(Res.string.done)
+                                        }
+
+                                        else -> {
+                                            playlist.songCount?.let { pluralStringResource(Res.plurals.song_count, it, it) }
+                                                ?: playlist.author
+                                        }
                                     }
                                 Column(contentModifier) {
                                     if (description != null) Text(description)
@@ -364,7 +293,7 @@ fun PlaylistChooserContent(
                                     null
                                 },
                             onClick =
-                                if (busy || readOnly) {
+                                if (busy || readOnly || playlist.id in completedIds || playlist.id in disabledIds) {
                                     null
                                 } else {
                                     { onChoosePlaylist(playlist.id) }
@@ -372,32 +301,24 @@ fun PlaylistChooserContent(
                             trailingContent = {
                                 Checkbox(
                                     checked = playlist.id in selectedIds,
-                                    enabled = !busy && !readOnly,
+                                    enabled = !busy && !readOnly && playlist.id !in completedIds && playlist.id !in disabledIds,
                                     onCheckedChange = { onChoosePlaylist(playlist.id) },
-                                    modifier =
-                                        Modifier
-                                            .focusProperties { if (isTv) canFocus = false }
-                                            .semantics { contentDescription = playlist.title },
+                                    modifier = Modifier.semantics { contentDescription = playlist.title },
                                 )
                             },
                         ),
                     index = index,
-                    count = visiblePlaylists.size,
+                    count = playlists.size,
                 )
             }
         }
-        val removing = removableIds.any { it !in selectedIds }
         Button(
             onClick = onAdd,
-            enabled = !busy && (removing || selectedIds.any { it !in removableIds }),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .then(if (isTv) Modifier.tvFocusHighlight(CircleShape) else Modifier),
+            enabled = !busy && selectedIds.any { it !in completedIds },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             shapes = ButtonDefaults.shapes(),
         ) {
-            Text(stringResource(if (removing) Res.string.save else Res.string.add))
+            Text(stringResource(Res.string.add))
         }
         if (busy && onCancel != null) {
             TextButton(

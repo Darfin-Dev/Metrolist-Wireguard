@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.DataLine
+import javax.sound.sampled.FloatControl
 import javax.sound.sampled.LineUnavailableException
 import javax.sound.sampled.Mixer
 import javax.sound.sampled.SourceDataLine
@@ -18,6 +19,7 @@ internal interface AudioSink {
     val isRunning: Boolean
     val bufferSize: Int
     val longFramePosition: Long
+    val masterGainControl: FloatControl? get() = null
 
     fun available(): Int
 
@@ -44,6 +46,16 @@ internal class JavaSoundSink(
     override val isRunning get() = line.isRunning
     override val bufferSize get() = line.bufferSize
     override val longFramePosition get() = line.longFramePosition
+    override val masterGainControl: FloatControl?
+        get() =
+            if (line.isControlSupported(
+                    FloatControl.Type.MASTER_GAIN,
+                )
+            ) {
+                line.getControl(FloatControl.Type.MASTER_GAIN) as? FloatControl
+            } else {
+                null
+            }
 
     override fun available() = line.available()
 
@@ -90,8 +102,7 @@ object LinuxAudioOutput {
                 fallBack(error)
             }
         }
-        // PipeWire queues its ring plus native PCM; a Java Sound line only has its own buffer, and DirectSound replays stale audio when it runs dry.
-        return JavaSoundSink(openAudioLine(format, bufferSize * 2))
+        return JavaSoundSink(openAudioLine(format, bufferSize))
     }
 }
 
@@ -137,7 +148,7 @@ internal fun openAudioLine(
                 failure = error
             } finally {
                 if (!opened) {
-                    val _ = runCatching { line?.close() }
+                    runCatching { line?.close() }
                 }
             }
         }

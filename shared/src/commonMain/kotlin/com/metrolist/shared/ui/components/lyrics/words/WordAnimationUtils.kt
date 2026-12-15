@@ -1136,8 +1136,8 @@ internal fun DrawScope.drawRomanizedWordClusters(
                         maskScale = maskScale,
                         padPx = maskCache.padPx,
                         wipe = line.wipe,
-                        lit = litColor,
-                        unlit = unlitColor,
+                        brush = maskCache.bandBrush(litColor, unlitColor, (bandEndRel - bandStartRel) * maskScale),
+                        layerPaint = maskCache.layerPaint,
                     )
                 }
             }

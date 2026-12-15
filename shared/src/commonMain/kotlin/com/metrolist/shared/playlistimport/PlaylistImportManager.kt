@@ -3,7 +3,6 @@ package com.metrolist.shared.playlistimport
 import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
 import com.metrolist.shared.api.YouTubeRepository
-import com.metrolist.shared.api.YouTubeRepository.PlaybackTrackingSession
 import com.metrolist.shared.api.playlistSongOccurrences
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.entities.ArtistEntity
@@ -293,7 +292,6 @@ class PlaylistImportManager(
                 }
             }
 
-            val session = repository.playbackTrackingSession()
             val firstThumbnail = importSongs.firstOrNull { !it.thumbnail.isNullOrBlank() }?.thumbnail
             val playlist =
                 when (destination) {
@@ -385,7 +383,7 @@ class PlaylistImportManager(
                         sourceSongs.clear()
                     }
                     if (sourceSongs.map { it.id } == selectedIds) {
-                        val copied = repository.addPlaylistToPlaylist(remoteId, sourceYouTubePlaylistId, session)
+                        val copied = repository.addPlaylistToPlaylist(remoteId, sourceYouTubePlaylistId)
                         if (copied.isSuccess) {
                             remoteCounts.putAll(selectedIds.groupingBy { it }.eachCount())
                         } else {
@@ -400,7 +398,7 @@ class PlaylistImportManager(
                     val occurrence = nextOccurrence(song)
                     val addedRemotely = remoteCounts.getOrElse(song.id) { 0 } < occurrence
                     if (addedRemotely) {
-                        val addResult = addRemoteSong(remoteId, song.id, occurrence, session)
+                        val addResult = addRemoteSong(remoteId, song.id, occurrence)
                         if (addResult.isFailure) {
                             failedSongCount++
                             if (firstFailure == null) firstFailure = addResult.exceptionOrNull()
@@ -521,9 +519,8 @@ class PlaylistImportManager(
         playlistId: String,
         songId: String,
         occurrence: Int,
-        session: PlaybackTrackingSession,
     ): Result<Unit> {
-        var failure: Result<Unit> = repository.addToPlaylist(playlistId, songId, session = session)
+        var failure: Result<Unit> = repository.addToPlaylist(playlistId, songId)
         repeat(REMOTE_ADD_RETRIES) { attempt ->
             if (failure.isSuccess) return failure
             val remoteCounts =
@@ -537,7 +534,7 @@ class PlaylistImportManager(
             if ((remoteCounts.getOrNull()?.get(songId) ?: 0) >= occurrence) return Result.success(Unit)
             if (!shouldRetryRemoteAdd(attempt, remoteCounts.isSuccess)) return failure
             delay((REMOTE_ADD_RETRY_DELAY_MILLIS * (attempt + 1)).milliseconds)
-            failure = repository.addToPlaylist(playlistId, songId, session = session)
+            failure = repository.addToPlaylist(playlistId, songId)
         }
         return failure
     }

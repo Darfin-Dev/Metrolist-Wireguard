@@ -126,18 +126,14 @@ fun SongSwipeActions(
     onFeedback: (String) -> Unit,
     enabled: Boolean = true,
     shape: Shape = ComponentShapes.CardShape,
-    onRemoveFromPlaylist: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val playback = LocalPlaybackController.current
-    val removeFromPlaylist = onRemoveFromPlaylist.takeIf { Settings.shared.swipeToRemoveSong }
     SwipeGestureHandler(
-        onSwipeLeft = { if (removeFromPlaylist != null) removeFromPlaylist() else playback.addToQueue(listOf(song)) },
+        onSwipeLeft = { playback.addToQueue(listOf(song)) },
         onSwipeRight = { playback.playNext(listOf(song)) },
         onFeedback = onFeedback,
-        enabled = enabled && (removeFromPlaylist != null || Settings.shared.swipeToSong),
-        removeOnSwipeLeft = removeFromPlaylist != null,
-        enableSwipeRight = Settings.shared.swipeToSong,
+        enabled = enabled && Settings.shared.swipeToSong,
         shape = shape,
         content = content,
     )

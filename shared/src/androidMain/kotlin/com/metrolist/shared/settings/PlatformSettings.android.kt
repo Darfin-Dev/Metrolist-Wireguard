@@ -15,11 +15,11 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStore
 import com.metrolist.shared.youtube.playback.AndroidContextProvider
-import com.russhwolf.settings.Settings as MultiplatformSettings
+import com.russhwolf.settings.Settings as KmpSettings
 
 private val Context.metrolistPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
-internal actual fun defaultMultiplatformSettings(): MultiplatformSettings {
+internal actual fun defaultKmpSettings(): KmpSettings {
     val appContext =
         try {
             AndroidContextProvider.applicationContext

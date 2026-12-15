@@ -89,8 +89,7 @@ internal class PromotedMediaNotificationProvider(
         cachedKey = key
         cachedStartTimeMs = startTimeMs
         val requestGeneration = ++generation
-        // Media3 fills each compact slot with the first eligible button.
-        val notificationButtons = mediaButtonPreferences + transportButtons().filter { player.isCommandAvailable(it.playerCommand) }
+        val notificationButtons = transportButtons().filter { player.isCommandAvailable(it.playerCommand) } + mediaButtonPreferences
         return delegate
             .createNotification(mediaSession, ImmutableList.copyOf(notificationButtons), actionFactory) { updated ->
                 if (generation == requestGeneration) {

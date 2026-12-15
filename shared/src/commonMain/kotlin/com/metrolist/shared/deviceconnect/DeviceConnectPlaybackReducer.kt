@@ -3,8 +3,6 @@ package com.metrolist.shared.deviceconnect
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.playback.MusicQueue
 import com.metrolist.shared.playback.MusicQueueSnapshot
-import com.metrolist.shared.playback.asManuallyAddedQueueItem
-import com.metrolist.shared.playback.isRecommendedQueueSource
 
 internal data class DcPlaybackChange(
     val playback: DcLocalPlaybackState,
@@ -145,14 +143,13 @@ internal fun reduceDcPlayback(
     fun select(
         index: Int,
         position: Long = 0L,
-        playing: Boolean = true,
     ) {
         queue.skipTo(index)
         next =
             next.copy(
                 positionMs = position.coerceAtLeast(0L),
                 durationMs = (queue.currentItem()?.duration ?: 0L) * 1_000L,
-                playing = playing,
+                playing = true,
                 ready = false,
             )
         trackChanged = true
@@ -167,23 +164,15 @@ internal fun reduceDcPlayback(
         DcPlaybackAction.NEXT -> {
             val index = queue.currentIndex.value + 1
             when {
-                index in queue.items.value.indices -> select(index, playing = command.startPlaying ?: true)
-                state.repeatMode == DcRepeatMode.ALL && queue.items.value.isNotEmpty() -> select(0, playing = command.startPlaying ?: true)
+                index in queue.items.value.indices -> select(index)
+                state.repeatMode == DcRepeatMode.ALL && queue.items.value.isNotEmpty() -> select(0)
                 else -> next = next.copy(playing = false)
             }
         }
 
         DcPlaybackAction.PREVIOUS -> {
             if (queue.currentItem() == null) return null
-            if (state.positionMs > 3_000L) {
-                next = next.copy(positionMs = 0L)
-            } else {
-                val index = queue.currentIndex.value - 1
-                select(
-                    if (index < 0 && state.repeatMode == DcRepeatMode.ALL) queue.items.value.lastIndex else index.coerceAtLeast(0),
-                    playing = command.startPlaying ?: true,
-                )
-            }
+            if (state.positionMs > 3_000L) next = next.copy(positionMs = 0L) else select((queue.currentIndex.value - 1).coerceAtLeast(0))
         }
 
         DcPlaybackAction.SELECT -> {
@@ -192,14 +181,8 @@ internal fun reduceDcPlayback(
             ) {
                 return null
             }
-            if (command.promoteSuggestion) {
-                val song = queue.items.value[command.index]
-                if (command.toIndex !in 0..command.index || !song.queueSourceTitle.isRecommendedQueueSource()) return null
-                queue.move(command.index, command.toIndex, song.asManuallyAddedQueueItem())
-            } else if (command.toIndex >= 0) {
-                queue.move(command.index, command.toIndex)
-            }
-            select(command.toIndex.takeIf { it >= 0 } ?: command.index, command.positionMs, command.startPlaying ?: true)
+            if (command.toIndex >= 0) queue.move(command.index, command.toIndex)
+            select(command.toIndex.takeIf { it >= 0 } ?: command.index, command.positionMs)
         }
 
         DcPlaybackAction.REPLACE_QUEUE -> {
@@ -210,10 +193,10 @@ internal fun reduceDcPlayback(
             }
             val preserveCurrent =
                 command.preserveCurrentTrack && state.ready && queue.currentItem()?.id == command.songs[command.index].id
-            queue.setQueue(command.songs, command.index, recommendationsSongsOnly = command.songsOnly)
+            queue.setQueue(command.songs, command.index)
             if (command.enabled == true) queue.toggleShuffle(command.preserveHistory, legacyShuffle)
             if (!preserveCurrent) {
-                select(queue.currentIndex.value, if (command.preserveCurrentTrack) 0L else command.positionMs, command.startPlaying ?: true)
+                select(queue.currentIndex.value, if (command.preserveCurrentTrack) 0L else command.positionMs)
             }
             next =
                 next.copy(
@@ -243,11 +226,7 @@ internal fun reduceDcPlayback(
 
         DcPlaybackAction.ADD, DcPlaybackAction.PLAY_NEXT -> {
             if (command.songs.isEmpty() || command.songs.any { !validDcSong(it) }) return null
-            if (command.action == DcPlaybackAction.ADD) {
-                queue.addToQueue(command.songs, command.preventDuplicates)
-            } else {
-                queue.playNext(command.songs, command.preventDuplicates)
-            }
+            if (command.action == DcPlaybackAction.ADD) queue.addToQueue(command.songs) else queue.playNext(command.songs)
         }
 
         DcPlaybackAction.REMOVE -> {
@@ -307,33 +286,18 @@ internal fun reduceDcPlayback(
 
         DcPlaybackAction.RESTORE_QUEUE -> {
             val restored = command.queue ?: return null
-            if (!validDcPlayback(state.copy(queue = restored, playing = false)) ||
+            if (!validDcPlayback(state.copy(queue = restored)) ||
                 command.indices.any { it !in restored.displayedItems.indices }
             ) {
                 return null
             }
             val currentSong = queue.currentItem()
-            val restoredIndex =
-                if (command.preserveCurrentTrack) {
-                    val remaining = restored.displayedItems.indices.filterNot { it in command.indices }
-                    val expected =
-                        MusicQueue().apply {
-                            restore(restored)
-                            removeAt(command.indices)
-                        }
-                    if (!sameDcQueue(expected.snapshot(), state.queue)) return null
-                    if (state.queue.currentIndex < 0) -1 else remaining.getOrNull(state.queue.currentIndex) ?: return null
-                } else {
-                    restored.currentIndex
-                }
-            val restoredQueue = if (command.preserveCurrentTrack) restored.copy(currentIndex = restoredIndex) else restored
-            if (!validDcPlaybackScalars(state.copy(queue = restoredQueue))) return null
-            queue.restore(restoredQueue)
-            if (!command.preserveCurrentTrack && (currentSong != queue.currentItem() || restored.currentIndex in command.indices)) {
+            queue.restore(restored)
+            if (currentSong != queue.currentItem() || restored.currentIndex in command.indices) {
                 trackChanged = true
                 next =
                     next.copy(
-                        positionMs = command.positionMs.coerceAtLeast(0L),
+                        positionMs = 0L,
                         durationMs = (queue.currentItem()?.duration ?: 0L) * 1_000L,
                         ready = false,
                         playing = command.startPlaying ?: next.playing,
@@ -349,7 +313,6 @@ internal fun sameDcQueue(
     right: MusicQueueSnapshot,
 ): Boolean =
     left.displayedItems == right.displayedItems && left.originalItems == right.originalItems && left.isShuffled == right.isShuffled &&
-        left.recommendationsSongsOnly == right.recommendationsSongsOnly &&
         normalizedOriginalIndices(left) == normalizedOriginalIndices(right)
 
 private fun normalizedOriginalIndices(queue: MusicQueueSnapshot): List<Int> =

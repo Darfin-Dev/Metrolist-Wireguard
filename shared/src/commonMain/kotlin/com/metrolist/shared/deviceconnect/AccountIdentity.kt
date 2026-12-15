@@ -21,7 +21,6 @@ object AccountIdentity {
     private data class CachedIdentity(
         val cookie: String,
         val dataSyncId: String,
-        val credentialsPending: Boolean,
         val identity: AccountIdentitySnapshot,
     )
 
@@ -30,32 +29,16 @@ object AccountIdentity {
     fun accountSecret(): String = snapshot().secret
 
     fun snapshot(): AccountIdentitySnapshot {
-        val credentialsPending = Settings.shared.credentialsPending
         val cookie = Settings.shared.innerTubeCookie
         val rawDataSyncId = Settings.shared.dataSyncId
-        cached?.let {
-            if (it.cookie == cookie && it.dataSyncId == rawDataSyncId && it.credentialsPending == credentialsPending) {
-                return it.identity
-            }
-        }
-        return derive(cookie, rawDataSyncId, credentialsPending).also {
-            cached = CachedIdentity(cookie, rawDataSyncId, credentialsPending, it)
-        }
+        cached?.let { if (it.cookie == cookie && it.dataSyncId == rawDataSyncId) return it.identity }
+        return derive(cookie, rawDataSyncId).also { cached = CachedIdentity(cookie, rawDataSyncId, it) }
     }
 
     private fun derive(
         cookie: String,
         rawDataSyncId: String,
-        credentialsPending: Boolean,
     ): AccountIdentitySnapshot {
-        if (credentialsPending) {
-            return AccountIdentitySnapshot(
-                secret = UNRESOLVED_SENTINEL,
-                fingerprint = "",
-                anonymous = false,
-                resolved = false,
-            )
-        }
         val dataSyncId = sanitizeDataSyncId(rawDataSyncId).trim()
         val credential =
             supportedYouTubeAuthCredential(cookie.trim())

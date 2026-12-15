@@ -17,12 +17,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.metrolist.shared.ui.navigation.LocalUseDesktopUi
 import com.metrolist.shared.ui.navigation.blockInput
-import com.metrolist.shared.ui.theme.currentAppearanceLocals
 
 private val AccountPopupMaxWidth = 480.dp
 
@@ -75,7 +75,7 @@ fun AccountPopupDialog(
     }
     val dismissal = remember { AccountMenuDismissal() }
     val dismiss = { dismissal.dismiss() }
-    val appearanceLocals = currentAppearanceLocals()
+    val density = LocalDensity.current
     PopupVisibility(dismissal.visible, onHidden = { dismissal.finish(onDismiss) }) {
         val interactive = checkNotNull(LocalPopupSession.current).state.acceptsInput
         val dismissRequest = { if (interactive && !isLoggingOut) dismiss() }
@@ -88,7 +88,7 @@ fun AccountPopupDialog(
                         dismissOnClickOutside = true,
                     ),
             ) {
-                CompositionLocalProvider(*appearanceLocals) {
+                CompositionLocalProvider(LocalDensity provides density) {
                     Box(
                         modifier =
                             Modifier

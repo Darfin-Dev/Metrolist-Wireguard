@@ -9,9 +9,11 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -25,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -49,7 +52,6 @@ import com.metrolist.android.playback.PlayerConnection
 import com.metrolist.android.spotifyimport.SpotifyLoginScreen
 import com.metrolist.android.spotifyimport.androidSpotifyImportManager
 import com.metrolist.android.ui.component.rememberMetroEqProfilePicker
-import com.metrolist.android.ui.components.AppIconSelectorDialog
 import com.metrolist.android.ui.download.rememberDownloadPermissionGate
 import com.metrolist.android.ui.player.CanvasCache
 import com.metrolist.android.ui.screens.settings.AndroidAboutScreen
@@ -58,6 +60,7 @@ import com.metrolist.android.ui.screens.settings.BackupRestoreScreen
 import com.metrolist.android.ui.screens.settings.DevtoolsSettingsScreen
 import com.metrolist.android.ui.screens.settings.PlaybackBenchmarkSettingsScreen
 import com.metrolist.android.ui.screens.settings.StorageSettingsScreen
+import com.metrolist.android.ui.screens.settings.WireGuardSettingsScreen
 import com.metrolist.android.ui.screens.settings.UpdateDetailsScreen
 import com.metrolist.android.ui.screens.settings.UpdatesScreen
 import com.metrolist.android.update.AppUpdateManager
@@ -176,27 +179,19 @@ fun SettingsScreen(
         remember(contentLanguageChoices, deviceLanguageLabel) {
             listOf(SettingsChoice("device", deviceLanguageLabel)) + contentLanguageChoices.drop(1)
         }
-
-    fun applyAppIcon(icon: AppIcon) {
-        SharedPreferences.shared.appIcon = icon.name
-        IconUtils.setIcon(context, icon)
-    }
-    var showAppIconDialog by remember { mutableStateOf(false) }
-    if (showAppIconDialog) {
-        AppIconSelectorDialog(
-            currentIcon = AppIcon.fromPreference(SharedPreferences.shared.appIcon),
-            onDismiss = { showAppIconDialog = false },
-            onApply = { icon ->
-                applyAppIcon(icon)
-                showAppIconDialog = false
-            },
-        )
-    }
     val appIconChoices =
         AppIcon.entries.map { icon ->
             SettingsChoice(
                 id = icon.name,
                 label = stringResource(icon.labelRes),
+                preview = {
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))) {
+                        icon.previewBackgroundRes?.let { background ->
+                            Image(painterResource(background), contentDescription = null, modifier = Modifier.matchParentSize())
+                        }
+                        Image(painterResource(icon.previewRes), contentDescription = null, modifier = Modifier.matchParentSize())
+                    }
+                },
             )
         }
     val customFontFile = SharedPreferences.shared.androidCustomFontFile
@@ -354,6 +349,7 @@ fun SettingsScreen(
             add(SettingsPageId.BLOCKED_ARTISTS)
             add(SettingsPageId.BLOCKED_SONGS)
             add(SettingsPageId.STORAGE)
+            add(SettingsPageId.WIREGUARD)
             add(SettingsPageId.BACKUP_RESTORE)
             if (BuildConfig.UPDATER_ENABLED) {
                 add(SettingsPageId.UPDATES)
@@ -456,7 +452,6 @@ fun SettingsScreen(
                             SettingsHostChoice.LYRICS_TARGET_LANGUAGE to lyricsTargetLanguageChoices,
                             SettingsHostChoice.APP_ICON to appIconChoices,
                         ),
-                    onAppIconClick = { showAppIconDialog = true },
                     onHostChoiceSelected = { choice, selected ->
                         when (choice) {
                             SettingsHostChoice.CONTENT_LANGUAGE -> {
@@ -480,7 +475,9 @@ fun SettingsScreen(
                             }
 
                             SettingsHostChoice.APP_ICON -> {
-                                applyAppIcon(AppIcon.fromPreference(selected))
+                                val icon = AppIcon.fromPreference(selected)
+                                SharedPreferences.shared.appIcon = icon.name
+                                IconUtils.setIcon(context, icon)
                             }
 
                             SettingsHostChoice.ARTIST_ICON_SOURCE,
@@ -510,6 +507,10 @@ fun SettingsScreen(
                             when (page) {
                                 SettingsPageId.ANDROID_AUTO -> {
                                     AndroidAutoScreen(onNavigateBack = onBack)
+                                }
+
+                                SettingsPageId.WIREGUARD -> {
+                                    WireGuardSettingsScreen(onBack)
                                 }
 
                                 SettingsPageId.STORAGE -> {

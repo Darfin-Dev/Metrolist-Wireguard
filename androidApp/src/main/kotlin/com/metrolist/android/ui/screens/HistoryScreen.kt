@@ -1,6 +1,5 @@
 package com.metrolist.android.ui.screens
 
-import android.widget.Toast
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -9,9 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import com.metrolist.android.LocalMiniPlayerBottomInset
-import com.metrolist.android.deviceconnect.AndroidDeviceConnect
 import com.metrolist.android.playback.LocalPlayerConnection
 import com.metrolist.android.ui.menu.SongMenu
 import com.metrolist.android.viewmodels.HistoryError
@@ -20,10 +17,8 @@ import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.delete
 import com.metrolist.shared.generated.resources.delete_failed
-import com.metrolist.shared.generated.resources.device_connect_unshareable_queue
 import com.metrolist.shared.generated.resources.edit
 import com.metrolist.shared.generated.resources.error_unknown
-import com.metrolist.shared.generated.resources.history
 import com.metrolist.shared.model.BuiltinPlaylist
 import com.metrolist.shared.model.HistoryEntryUi
 import com.metrolist.shared.model.toSongItem
@@ -61,9 +56,6 @@ fun HistoryScreen(
     var deleteEntry by remember { mutableStateOf<HistoryEntryUi?>(null) }
     val entries = uiState.uiEntries
     val displayedEntries = uiState.uiDisplayedEntries
-    val historyTitle = stringResource(Res.string.history)
-    val context = LocalContext.current
-    val unshareableQueue = stringResource(Res.string.device_connect_unshareable_queue)
 
     HistoryContent(
         headerActions = { BuiltinPlaylistMenuButton(BuiltinPlaylist.HISTORY, koinInject<MusicDatabase>()) },
@@ -87,30 +79,7 @@ fun HistoryScreen(
         onQueryChange = viewModel::setQuery,
         onSortChange = viewModel::setSortMode,
         onRefresh = viewModel::retry,
-        onPlay = { entry, visibleEntries ->
-            val remote = AndroidDeviceConnect.manager.remote
-            val isLocal = entry.songId.startsWith("local_")
-            if (isLocal && remote.isActive) {
-                Toast.makeText(context, unshareableQueue, Toast.LENGTH_SHORT).show()
-                return@HistoryContent
-            }
-            val queueEntries =
-                if (!isLocal && remote.willStartRemotePlayback) {
-                    visibleEntries.filterNot { it.songId.startsWith("local_") }
-                } else {
-                    visibleEntries
-                }
-            val index = queueEntries.indexOfFirst { it.id == entry.id }
-            if (index >= 0) {
-                playerConnection.playQueue(
-                    songs = queueEntries.map(HistoryEntryUi::toSongItem),
-                    startIndex = index,
-                    queueTitle = historyTitle,
-                    finite = true,
-                    shuffleModeEnabled = false,
-                )
-            }
-        },
+        onPlay = { playerConnection.playSong(it.toSongItem(), url = "") },
         onSongMenu = { menuEntry = it },
         onToggleSelection = { viewModel.toggleSelection(it.toLong()) },
         onSelectAll = { viewModel.selectAll(it.mapTo(mutableSetOf(), String::toLong)) },

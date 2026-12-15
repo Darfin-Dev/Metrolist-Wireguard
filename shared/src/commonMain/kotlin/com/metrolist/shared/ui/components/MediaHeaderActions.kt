@@ -91,7 +91,6 @@ fun InlineSearchRow(
     onClose: () -> Unit,
     onSearchToggle: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    placeholder: String = stringResource(Res.string.search_songs),
     aboveOrderControls: (@Composable () -> Unit)? = null,
     orderControls: (@Composable () -> Unit)? = null,
 ) {
@@ -136,7 +135,7 @@ fun InlineSearchRow(
                             modifier = Modifier.focusRequester(searchButtonFocus).tvFocusHighlight(CircleShape),
                             shapes = IconButtonDefaults.shapes(),
                         ) {
-                            Icon(MetrolistIcons.Default.Search, placeholder)
+                            Icon(MetrolistIcons.Default.Search, stringResource(Res.string.search_songs))
                         }
                     }
                 }
@@ -173,7 +172,7 @@ fun InlineSearchRow(
             CompactSearchBar(
                 query = query,
                 onQueryChange = onQueryChange,
-                placeholder = placeholder,
+                placeholder = stringResource(Res.string.search_songs),
                 focusRequester = focusRequester,
                 onClose = onClose,
                 modifier =

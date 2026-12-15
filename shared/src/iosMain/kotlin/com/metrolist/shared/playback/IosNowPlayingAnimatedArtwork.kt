@@ -49,7 +49,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.readByteArray
 import okio.ByteString.Companion.encodeUtf8
-import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.impl.use
 import platform.Foundation.NSCachesDirectory
@@ -473,7 +472,7 @@ internal suspend fun preloadIosAnimatedArtworkPreviewImage(
             ?: return null
     return withContext(Dispatchers.Default) {
         Image.makeFromBitmap(bitmap).use { skiaImage ->
-            (skiaImage.encodeToData(EncodedImageFormat.JPEG, 90) ?: skiaImage.encodeToData())?.use { data ->
+            skiaImage.encodeToData()?.use { data ->
                 data.bytes.usePinned { bytes ->
                     UIImage.imageWithData(NSData.create(bytes.addressOf(0), data.size.toULong()))
                 }

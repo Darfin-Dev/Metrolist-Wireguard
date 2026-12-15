@@ -20,7 +20,6 @@ data class PlaybackRecoveryBudget(
     val lastFailurePositionMs: Long? = null,
     val sameUrlRetried: Boolean = false,
     val urlRefreshesRemaining: Int = 2,
-    val playerConfigReloaded: Boolean = false,
 ) {
     fun canStart(nowMs: Long): Boolean = requestsRemaining > 0 && attemptsRemaining > 0 && nowMs < deadlineAtMs
 
@@ -41,7 +40,6 @@ data class PlaybackRecoveryBudget(
         return (if (progressed) starting(nowMs) else this).copy(
             lastFailurePositionMs = positionMs,
             urlRefreshesRemaining = urlRefreshesRemaining,
-            playerConfigReloaded = playerConfigReloaded,
         )
     }
 
@@ -69,9 +67,8 @@ object PlaybackRecoveryPolicy {
         category: PlaybackFailureCategory,
         resource: PlaybackResource?,
         positionMs: Long,
-        action: PlaybackRecoveryAction = PlaybackRecoveryAction.NONE,
     ): Set<String> {
-        if (category == PlaybackFailureCategory.URL_EXPIRED || action == PlaybackRecoveryAction.RELOAD_PLAYER_CONFIG) return emptySet()
+        if (category == PlaybackFailureCategory.URL_EXPIRED) return emptySet()
         return TokenlessStreamRenewal.recoveryExclusions(resource, positionMs) +
             setOfNotNull(resource?.profileId?.takeIf { category == PlaybackFailureCategory.CDN_FORBIDDEN })
     }
@@ -107,17 +104,9 @@ object PlaybackRecoveryPolicy {
             } else {
                 PlaybackRecoveryAction.RETRY_SAME_URL
             }
-        val freshUrlAction =
-            if (category == PlaybackFailureCategory.CDN_FORBIDDEN && !budget.playerConfigReloaded &&
-                resource?.profileId?.endsWith("_nopo") != true
-            ) {
-                PlaybackRecoveryAction.RELOAD_PLAYER_CONFIG
-            } else {
-                PlaybackRecoveryAction.REFRESH_URL
-            }
         val action =
             when (category) {
-                PlaybackFailureCategory.CDN_FORBIDDEN -> freshUrlAction
+                PlaybackFailureCategory.CDN_FORBIDDEN -> PlaybackRecoveryAction.REFRESH_URL
                 PlaybackFailureCategory.TOKEN, PlaybackFailureCategory.SABR_ATTESTATION -> PlaybackRecoveryAction.REFRESH_TOKEN
                 PlaybackFailureCategory.URL_EXPIRED -> PlaybackRecoveryAction.REFRESH_URL
                 PlaybackFailureCategory.SABR_PROTOCOL -> PlaybackRecoveryAction.RETRY_CLIENT
@@ -132,8 +121,7 @@ object PlaybackRecoveryPolicy {
             action,
             budget.consumeAttempt().copy(
                 sameUrlRetried = budget.sameUrlRetried || action == PlaybackRecoveryAction.RETRY_SAME_URL,
-                urlRefreshesRemaining = budget.urlRefreshesRemaining - if (requiresFreshUrl(category)) 1 else 0,
-                playerConfigReloaded = budget.playerConfigReloaded || action == PlaybackRecoveryAction.RELOAD_PLAYER_CONFIG,
+                urlRefreshesRemaining = budget.urlRefreshesRemaining - if (action == PlaybackRecoveryAction.REFRESH_URL) 1 else 0,
             ),
         )
     }

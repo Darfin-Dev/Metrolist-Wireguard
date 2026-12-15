@@ -36,13 +36,10 @@ internal fun isExpiredYouTubeSessionResponse(
 
 fun InnerTube.SessionSnapshot.isDelegationInstallationOf(previous: InnerTube.SessionSnapshot): Boolean {
     val visitorPublished = previous.visitorData == null && visitorData != null
-    val dataSyncIdBackfilled = previous.dataSyncId == null && dataSyncId != null
-    val delegationInstalled = previous.delegatedSessionId == null && delegatedSessionId != null
-    return (delegationInstalled || dataSyncIdBackfilled) &&
+    return previous.delegatedSessionId == null && delegatedSessionId != null &&
         generation in (previous.generation + 1)..(previous.generation + if (visitorPublished) 2 else 1) &&
         previous.copy(
-            dataSyncId = if (dataSyncIdBackfilled) dataSyncId else previous.dataSyncId,
-            delegatedSessionId = if (delegationInstalled) delegatedSessionId else previous.delegatedSessionId,
+            delegatedSessionId = delegatedSessionId,
             visitorData = if (visitorPublished) visitorData else previous.visitorData,
             generation = generation,
         ) == this
@@ -73,7 +70,7 @@ internal fun invalidateYouTubeSessionIfCurrent(
 private fun clearStoredYouTubeSession() {
     YtLogger
         .w("YouTubeSession", "Clearing stored YouTube session data from Settings")
-    val _ = runCatching { Settings.shared.lastHomePageJson = "" }
+    runCatching { Settings.shared.lastHomePageJson = "" }
     Settings.shared.applyStringBatch(
         mapOf(
             "innerTubeCookie" to "",
@@ -89,11 +86,11 @@ private fun clearStoredYouTubeSession() {
         ),
     )
     resetDelegatedSessionLookup()
-    val _ = runCatching { Settings.shared.lastLibraryRefreshEpoch = 0L }
-    val _ = runCatching { Settings.shared.lastLibraryRefreshAccount = "" }
-    val _ = runCatching { Settings.shared.lastRemoteLibraryItemKeysJson = "[]" }
-    val _ = runCatching { Settings.shared.pendingRemoteLibraryRemovalKeysJson = "[]" }
-    val _ = runCatching { Settings.shared.deletedPlaylistIdsJson = "[]" }
-    val _ = runCatching { PendingYouTubePlaybackReportStore.clear() }
-    val _ = runCatching { SongLikeState.activateCurrentAccount() }
+    runCatching { Settings.shared.lastLibraryRefreshEpoch = 0L }
+    runCatching { Settings.shared.lastLibraryRefreshAccount = "" }
+    runCatching { Settings.shared.lastRemoteLibraryItemKeysJson = "[]" }
+    runCatching { Settings.shared.pendingRemoteLibraryRemovalKeysJson = "[]" }
+    runCatching { Settings.shared.deletedPlaylistIdsJson = "[]" }
+    runCatching { PendingYouTubePlaybackReportStore.clear() }
+    runCatching { SongLikeState.activateCurrentAccount() }
 }

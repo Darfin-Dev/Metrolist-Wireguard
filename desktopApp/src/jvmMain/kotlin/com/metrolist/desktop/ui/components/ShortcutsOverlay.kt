@@ -108,8 +108,6 @@ import com.metrolist.shared.ui.components.Dialog
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.utils.verticalScrollWithDrag
 import com.metrolist.shared.utils.OsUtil
-import com.metrolist.shared.utils.containsNormalized
-import com.metrolist.shared.utils.normalizeForSearch
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Duration.Companion.milliseconds
@@ -142,16 +140,16 @@ fun ShortcutsOverlay(
 
     val filteredCategories =
         remember(searchQuery, categories) {
-            val q = searchQuery.trim().normalizeForSearch()
-            if (q.isEmpty()) {
+            if (searchQuery.isBlank()) {
                 categories
             } else {
+                val q = searchQuery.trim().lowercase()
                 categories.mapNotNull { cat ->
                     val matchingShortcuts =
                         cat.shortcuts.filter { item ->
-                            item.description.containsNormalized(q) ||
+                            item.description.lowercase().contains(q) ||
                                 item.keyCombos.any { combo ->
-                                    combo.any { key -> key.containsNormalized(q) }
+                                    combo.any { key -> key.lowercase().contains(q) }
                                 }
                         }
                     if (matchingShortcuts.isNotEmpty()) {

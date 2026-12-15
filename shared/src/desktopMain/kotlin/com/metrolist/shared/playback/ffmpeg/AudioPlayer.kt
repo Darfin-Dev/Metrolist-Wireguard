@@ -67,12 +67,7 @@ class AudioPlayer(
     @Volatile
     private var acceptingSeeks = false
 
-    @Volatile
     private var atEnd = false
-
-    private var startPending = false
-    private var startGeneration = 0L
-    private var pendingRendererPositionMs: Long? = null
 
     @Volatile
     private var frameQueue = LinkedBlockingQueue<QueuedAudioFrame>(15)
@@ -90,7 +85,7 @@ class AudioPlayer(
         synchronized(ptsLock) {
             val anchorPts = anchorAudioPtsMs ?: return null
             val anchorPlayed = anchorPlayedMs
-            val currentPlayed = r.getFastPlayedPositionMs()
+            val currentPlayed = r.getPlayedPositionMs()
             return anchorPts + (currentPlayed - anchorPlayed).coerceAtLeast(0L)
         }
     }
@@ -164,7 +159,7 @@ class AudioPlayer(
         val prepared = prepareDecoder(startPaused, inputStream) { AudioDecoder(inputStream, maximumSize) }
         if (!prepared) {
             (inputStream as? PlaybackPositionInput)?.streamFailure?.let { lastPrepareFailure = it }
-            val _ = runCatching { inputStream.close() }
+            runCatching { inputStream.close() }
         }
         return prepared
     }
@@ -215,14 +210,14 @@ class AudioPlayer(
                     }
                 }
             if (!committed) {
-                val _ = runCatching { preparedRenderer?.close() }
-                val _ = runCatching { d.close() }
+                runCatching { preparedRenderer?.close() }
+                runCatching { d.close() }
             }
             signalStateChanged()
             committed
         } catch (error: Exception) {
-            val _ = runCatching { preparedRenderer?.close() }
-            val _ = runCatching { preparedDecoder?.close() }
+            runCatching { preparedRenderer?.close() }
+            runCatching { preparedDecoder?.close() }
             synchronized(preparationLock) {
                 if (preparationGeneration == generation) {
                     preparingInputStream = null
@@ -247,33 +242,12 @@ class AudioPlayer(
 
     private fun ensureRenderer(decoder: AudioDecoder): AudioRenderer? =
         synchronized(preparationLock) {
-            if (closeStarted.get() || this.decoder !== decoder) return@synchronized null
             renderer?.let { return@synchronized it }
             try {
-                val created = createRenderer(decoder)
-                val published =
-                    synchronized(seekLock) {
-                        if (closeStarted.get() || this.decoder !== decoder) {
-                            false
-                        } else {
-                            pendingRendererPositionMs?.let { pos ->
-                                created.resetPosition(pos)
-                                pendingRendererPositionMs = null
-                            }
-                            renderer = created
-                            true
-                        }
-                    }
-                if (!published) {
-                    val _ = runCatching { created.close() }
-                    return@synchronized null
-                }
-                created
+                createRenderer(decoder).also { renderer = it }
             } catch (error: Exception) {
-                if (!closeStarted.get()) {
-                    lastPrepareFailure = error
-                    reportPlaybackFailure(error, AudioPlayerFailureSource.RENDERER)
-                }
+                lastPrepareFailure = error
+                reportPlaybackFailure(error, AudioPlayerFailureSource.RENDERER)
                 null
             }
         }
@@ -283,26 +257,11 @@ class AudioPlayer(
 
         val d = decoder ?: return
         val r = ensureRenderer(d) ?: return
-        isPaused = false
-        playbackWasRequested = true
-        startWorkers(d, r)
-    }
-
-    private fun startWorkers(
-        d: AudioDecoder,
-        r: AudioRenderer,
-    ) {
-        if (decodeThread?.isAlive == true || renderThread?.isAlive == true) return
-        if (closeStarted.get() || hasFailed || !playbackWasRequested || isPaused || decoder !== d) {
-            r.pause()
-            return
-        }
 
         isRunning = true
+        isPaused = false
+        playbackWasRequested = true
         r.resume()
-        if (closeStarted.get() || !playbackWasRequested || isPaused) {
-            r.pause()
-        }
         signalStateChanged()
         val playbackQueue = frameQueue
 
@@ -483,15 +442,6 @@ class AudioPlayer(
         signalStateChanged()
     }
 
-    internal fun setOutputWarm(warm: Boolean) {
-        val r = renderer ?: return
-        if (warm) {
-            r.warmOutput()
-        } else if (isPaused) {
-            r.pause()
-        }
-    }
-
     internal fun pauseForHandoff() {
         isPaused = true
         renderer?.pause()
@@ -499,78 +449,24 @@ class AudioPlayer(
     }
 
     fun resume() {
-        var asyncStart: Pair<AudioDecoder, Long>? = null
         synchronized(seekLock) {
             playbackWasRequested = true
-            val dur = getDuration()
-            if (!hasFailed && (atEnd || (dur > 0L && getFastCurrentPosition() >= dur && getCurrentPosition() >= dur))) {
+            if (!hasFailed && (atEnd || (getDuration() > 0L && getCurrentPosition() >= getDuration()))) {
                 requestSeek(0L)
             }
             if (!hasFailed && decodeThread?.isAlive != true && renderThread?.isAlive != true) {
-                val existingRenderer = renderer
-                val currentDecoder = decoder
-                if (existingRenderer != null && currentDecoder != null) {
-                    isPaused = false
-                    startWorkers(currentDecoder, existingRenderer)
-                } else if (currentDecoder != null && !closeStarted.get()) {
-                    isPaused = false
-                    if (!startPending) {
-                        startPending = true
-                        asyncStart = currentDecoder to ++startGeneration
-                    }
-                }
+                play()
             } else {
                 renderer?.resume()
                 isPaused = false
             }
         }
-        asyncStart?.let { (targetDecoder, gen) ->
-            Thread({
-                try {
-                    val shouldOpen =
-                        synchronized(seekLock) {
-                            val active =
-                                !closeStarted.get() && !hasFailed &&
-                                    startGeneration == gen &&
-                                    decoder === targetDecoder &&
-                                    playbackWasRequested && !isPaused &&
-                                    decodeThread?.isAlive != true && renderThread?.isAlive != true
-                            if (!active && startGeneration == gen) startPending = false
-                            active
-                        }
-                    if (!shouldOpen) return@Thread
-                    // Open audio output outside seekLock so seeks and pauses never block on device initialization.
-                    val r = ensureRenderer(targetDecoder) ?: return@Thread
-                    synchronized(seekLock) {
-                        if (startGeneration == gen) startPending = false
-                        val shouldPlay =
-                            !closeStarted.get() && !hasFailed &&
-                                startGeneration == gen &&
-                                decoder === targetDecoder &&
-                                playbackWasRequested && !isPaused
-                        if (shouldPlay) {
-                            if (decodeThread?.isAlive != true && renderThread?.isAlive != true) {
-                                startWorkers(targetDecoder, r)
-                            }
-                        } else if (renderer === r && (closeStarted.get() || hasFailed || !playbackWasRequested || isPaused)) {
-                            r.pause()
-                        }
-                    }
-                } finally {
-                    synchronized(seekLock) {
-                        if (startGeneration == gen) startPending = false
-                    }
-                }
-            }, "AudioStart-Thread").apply {
-                isDaemon = true
-                priority = Thread.NORM_PRIORITY + 2
-                start()
-            }
-        }
         signalStateChanged()
     }
 
-    fun seekTo(position: Long): Boolean = requestSeek(position) >= 0L
+    fun seekTo(position: Long) {
+        requestSeek(position)
+    }
 
     fun seekToAwait(
         position: Long,
@@ -593,6 +489,7 @@ class AudioPlayer(
     private fun requestSeek(position: Long): Long {
         val d = decoder ?: return -1L
         val boundedPosition = position.coerceAtLeast(0L)
+        val r = renderer
         val playbackQueue = frameQueue
         val dur = getDuration()
         var requestVersion = -1L
@@ -605,7 +502,6 @@ class AudioPlayer(
                 seekFailure = null
                 d.updatePlaybackSeekTarget(boundedPosition)
                 activeSeekPosition = boundedPosition
-                pendingRendererPositionMs = null
                 pendingSeek = boundedPosition to requestVersion
                 if (seekThread?.isAlive != true) {
                     isSeeking = true
@@ -631,22 +527,15 @@ class AudioPlayer(
                                     val (target, requestVersion) = request
                                     if (decoder !== d) return@Thread
                                     playbackQueue.clear()
-                                    renderer?.flush()
+                                    r?.flush()
                                     d.seekTo(target, managePlaybackPosition = false)
                                     if (decoder !== d) return@Thread
                                     playbackQueue.clear()
-                                    renderer?.flush()
+                                    r?.flush()
                                     synchronized(seekLock) {
                                         if (seekRequestVersion == requestVersion && decoder === d) {
                                             d.finishPlaybackSeek()
-                                            val seekedPos = d.getCurrentPosition()
-                                            val currentRenderer = renderer
-                                            if (currentRenderer != null) {
-                                                currentRenderer.resetPosition(seekedPos)
-                                                pendingRendererPositionMs = null
-                                            } else {
-                                                pendingRendererPositionMs = seekedPos
-                                            }
+                                            r?.resetPosition(d.getCurrentPosition())
                                             completedSeekVersion = requestVersion
                                             activeSeekPosition = null
                                             synchronized(ptsLock) {
@@ -702,13 +591,10 @@ class AudioPlayer(
         }
     }
 
-    fun setVolume(
-        volume: Float,
-        endOfFade: Boolean = false,
-    ) {
+    fun setVolume(volume: Float) {
         synchronized(preparationLock) {
             currentVolume = volume
-            renderer?.setVolume(effectiveVolume(), endOfFade)
+            renderer?.setVolume(effectiveVolume())
         }
     }
 
@@ -748,20 +634,6 @@ class AudioPlayer(
     fun getDuration(): Long = decoder?.duration ?: 0L
 
     val streamFailure: Throwable? get() = decoder?.streamFailure
-
-    /** Lock-free position read suitable for the UI thread, lyrics, and metadata observers. */
-    fun getFastCurrentPosition(): Long {
-        activeSeekPosition?.let { return it }
-        renderer?.let { return it.getFastPlayedPositionMs().coerceAtLeast(0L) }
-        return decoder?.getCurrentPosition()?.coerceAtLeast(0L) ?: 0L
-    }
-
-    /** Lock-free last hardware-measured position without wall-clock extrapolation, for reporting boundaries. */
-    internal fun getMeasuredCurrentPosition(): Long {
-        activeSeekPosition?.let { return it }
-        renderer?.let { return it.getMeasuredPlayedPositionMs().coerceAtLeast(0L) }
-        return decoder?.getCurrentPosition()?.coerceAtLeast(0L) ?: 0L
-    }
 
     fun getCurrentPosition(): Long {
         activeSeekPosition?.let { return it }
@@ -811,14 +683,7 @@ class AudioPlayer(
         }
     }
 
-    fun queuedOutputMs(): Long = renderer?.queuedOutputMs() ?: 0L
-
-    fun renderedOutputMs(): Long = renderer?.renderedOutputMs() ?: 0L
-
     fun isPlaying(): Boolean = isRunning && !isPaused && (renderer?.isPlaying() ?: false)
-
-    internal val reachedEnd: Boolean
-        get() = atEnd
 
     internal fun reportPlaybackStall(error: Throwable) {
         reportPlaybackFailure(error, AudioPlayerFailureSource.STREAM)
@@ -867,16 +732,13 @@ class AudioPlayer(
                 preparationGeneration++
                 preparingInputStream.also { preparingInputStream = null }
             }
-        val _ = runCatching { pendingInput?.close() }
+        runCatching { pendingInput?.close() }
         val activeSeek =
             synchronized(seekLock) {
                 pendingSeek = null
                 atEnd = false
-                startPending = false
-                startGeneration++
                 seekRequestVersion++
                 activeSeekPosition = null
-                pendingRendererPositionMs = null
                 seekThread?.also { it.interrupt() }
             }
         val activeDecoder = decodeThread?.also { it.interrupt() }
@@ -909,9 +771,9 @@ class AudioPlayer(
             currentDecoder?.close()
         } else {
             Thread {
-                activeWorkers.forEach { val _ = runCatching { it.join() } }
-                val _ = runCatching { currentRenderer?.close() }
-                val _ = runCatching { currentDecoder?.close() }
+                activeWorkers.forEach { runCatching { it.join() } }
+                runCatching { currentRenderer?.close() }
+                runCatching { currentDecoder?.close() }
             }.apply {
                 name = "AudioCleanup-Thread"
                 isDaemon = true

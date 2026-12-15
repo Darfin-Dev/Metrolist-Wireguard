@@ -11,9 +11,8 @@ internal enum class PlayerLayoutMode {
 internal fun playerLayoutMode(
     width: Dp,
     height: Dp,
-    useTwoPanesOnLargePortrait: Boolean = false,
 ): PlayerLayoutMode =
-    if (width >= 600.dp && height >= 320.dp && (width > height || useTwoPanesOnLargePortrait)) {
+    if (width > height && width >= 600.dp && height >= 320.dp) {
         PlayerLayoutMode.LANDSCAPE
     } else {
         PlayerLayoutMode.PORTRAIT

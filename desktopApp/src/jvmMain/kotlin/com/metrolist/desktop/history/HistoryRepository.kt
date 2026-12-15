@@ -12,7 +12,6 @@ import com.metrolist.shared.db.historyHasRemoteTokens
 import com.metrolist.shared.db.historySongStatistics
 import com.metrolist.shared.db.historyStatisticsSnapshot
 import com.metrolist.shared.db.importHistorySources
-import com.metrolist.shared.db.localUtcOffsetMinutes
 import com.metrolist.shared.db.parseHistoryDate
 import com.metrolist.shared.db.recentVisibleHistory
 import com.metrolist.shared.db.recordHistoryPlay
@@ -213,17 +212,8 @@ object HistoryRepository {
         remoteSynced: Boolean = false,
         playTimeMs: Long? = null,
     ) {
-        val utcOffsetMinutes = if (source == "LOCAL") localUtcOffsetMinutes(playedAt) else null
         initialize()
-        database.recordHistoryPlay(
-            song,
-            playedAt,
-            source,
-            remoteFeedbackToken,
-            remoteSynced,
-            playTimeMs,
-            utcOffsetMinutes = utcOffsetMinutes,
-        )
+        database.recordHistoryPlay(song, playedAt, source, remoteFeedbackToken, remoteSynced, playTimeMs)
     }
 
     suspend fun getRecentHistory(
@@ -253,12 +243,9 @@ object HistoryRepository {
             ).map(StoredHistoryRow::toHistoryEntry)
     }
 
-    suspend fun getVisibleHistoryIds(
-        query: String,
-        excludeAiSongs: Boolean,
-    ): Set<Long> {
+    suspend fun getVisibleHistoryIds(query: String): Set<Long> {
         initialize()
-        return database.visibleHistoryIds(query, preserveUnicodeOrder = true, excludeAiSongs = excludeAiSongs)
+        return database.visibleHistoryIds(query, preserveUnicodeOrder = true)
     }
 
     suspend fun hasHistoryRemoteTokens(ids: Set<Long>): Boolean {

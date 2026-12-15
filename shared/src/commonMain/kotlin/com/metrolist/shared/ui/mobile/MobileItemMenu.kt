@@ -42,7 +42,6 @@ import com.metrolist.shared.model.YTItem
 import com.metrolist.shared.model.canEdit
 import com.metrolist.shared.model.toSongItem
 import com.metrolist.shared.playback.PlayerSession
-import com.metrolist.shared.playback.fromPlaylist
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.HiddenLibraryItems
 import com.metrolist.shared.state.AlbumLikeState
@@ -106,7 +105,6 @@ private suspend fun loadPlaylistMenuSongs(
 @Composable
 internal fun MobileItemMenu(
     item: YTItem,
-    queuePlaylistId: String?,
     removeFromPlaylist: (() -> Unit)?,
     removeLabel: String?,
     onRenamePlaylist: (PlaylistItem) -> Unit,
@@ -201,7 +199,7 @@ internal fun MobileItemMenu(
                                 if (isGuest) {
                                     null
                                 } else {
-                                    { playbackController.play(song.fromPlaylist(queuePlaylistId)) }
+                                    { playbackController.play(song) }
                                 },
                             onLike = { SongLikeState.toggleLike(song) },
                             onDislike = { playerSession.toggleDislike(song) },
@@ -212,8 +210,8 @@ internal fun MobileItemMenu(
                             onAltShare = {
                                 onCopyText(ShareUrls.song(song.id))
                             },
-                            onPlayNext = { playbackController.playNext(listOf(song.fromPlaylist(queuePlaylistId))) },
-                            onAddToQueue = { playbackController.addToQueue(listOf(song.fromPlaylist(queuePlaylistId))) },
+                            onPlayNext = { playbackController.playNext(listOf(song)) },
+                            onAddToQueue = { playbackController.addToQueue(listOf(song)) },
                             onTogglePin = pin.toggle,
                             onAddToPlaylist = {
                                 onAddToPlaylist(song)

@@ -20,7 +20,7 @@ import com.metrolist.shared.constants.YouTubeCanvasQualityKey
 import com.metrolist.shared.model.CollectionSort
 import com.metrolist.shared.model.PlaylistSongSort
 import com.metrolist.shared.model.SortDirection
-import com.russhwolf.settings.Settings as MultiplatformSettings
+import com.russhwolf.settings.Settings as KmpSettings
 
 private const val LEGACY_MIGRATION_VERSION_KEY = "settingsMigrationVersion"
 private const val LEGACY_VALUE_MIGRATION_VERSION = 2
@@ -319,7 +319,7 @@ private val floatKeys =
         "swipeSensitivity",
     )
 
-internal fun migrateLegacySettings(settings: MultiplatformSettings) {
+internal fun migrateLegacySettings(settings: KmpSettings) {
     // Earlier migrations could mark the store complete with legacy enum names still present.
     enumTypes.keys.forEach { key ->
         val raw = settings.readStringOrNull(key) ?: return@forEach
@@ -421,7 +421,7 @@ internal fun combinedAnimatedArtworkCacheLimit(
         .coerceAtMost(Int.MAX_VALUE.toLong())
         .toInt()
 
-internal fun migrateAnimatedArtworkCacheSettings(settings: MultiplatformSettings) {
+internal fun migrateAnimatedArtworkCacheSettings(settings: KmpSettings) {
     if (!settings.hasKey(AnimatedArtworkCacheSizeKey) &&
         (settings.hasKey(CanvasCacheSizeKey) || settings.hasKey(AnimatedCoverCacheSizeKey))
     ) {
@@ -437,7 +437,7 @@ internal fun migrateAnimatedArtworkCacheSettings(settings: MultiplatformSettings
 }
 
 private fun rawLegacyValue(
-    settings: MultiplatformSettings,
+    settings: KmpSettings,
     key: String,
 ): Any? =
     settings.readStringOrNull(key)
@@ -447,7 +447,7 @@ private fun rawLegacyValue(
         ?: settings.readFloatOrNull(key)
 
 private fun isValidCurrent(
-    settings: MultiplatformSettings,
+    settings: KmpSettings,
     key: String,
 ): Boolean =
     when {
@@ -552,7 +552,7 @@ internal fun convertLegacyValue(
         }
     }
 
-private fun restoreCanvasToggle(settings: MultiplatformSettings) {
+private fun restoreCanvasToggle(settings: KmpSettings) {
     if (settings.hasKey("playerCanvasEnabled")) return
     val covers =
         settings.readBooleanOrNull("enableAnimatedCovers")
@@ -560,7 +560,7 @@ private fun restoreCanvasToggle(settings: MultiplatformSettings) {
     if (covers) settings.putBoolean("playerCanvasEnabled", true)
 }
 
-private fun migrateCanvasThumbnailStyle(settings: MultiplatformSettings) {
+private fun migrateCanvasThumbnailStyle(settings: KmpSettings) {
     val isCanvasStyle =
         settings.readIntOrNull("playerThumbnailStyle") == PlayerThumbnailStyle.CANVAS.ordinal ||
             settings.readStringOrNull("playerThumbnailStyle") == PlayerThumbnailStyle.CANVAS.name
@@ -570,7 +570,7 @@ private fun migrateCanvasThumbnailStyle(settings: MultiplatformSettings) {
 }
 
 private fun writeValue(
-    settings: MultiplatformSettings,
+    settings: KmpSettings,
     key: String,
     value: Any,
 ) {
@@ -584,7 +584,7 @@ private fun writeValue(
 }
 
 private fun normalizeStringSetting(
-    settings: MultiplatformSettings,
+    settings: KmpSettings,
     key: String,
     transform: (String) -> String?,
 ) {
@@ -613,7 +613,7 @@ private fun legacyMiniPlayerBackground(value: String): String? =
         else -> value.takeIf { it in setOf("DEFAULT", "BLURRED_ARTWORK", "GRADIENT", "SOLID_BLACK") }
     }
 
-private fun migrateLyricsProviderFlags(settings: MultiplatformSettings) {
+private fun migrateLyricsProviderFlags(settings: KmpSettings) {
     val providerFlags =
         linkedMapOf(
             "enableBetterLyrics" to "BETTERLYRICS",
@@ -641,7 +641,7 @@ private fun migrateLyricsProviderFlags(settings: MultiplatformSettings) {
 }
 
 private fun migrateLegacyBooleanEnum(
-    settings: MultiplatformSettings,
+    settings: KmpSettings,
     source: String,
     destination: String,
     enabledValue: Int,
@@ -658,12 +658,12 @@ private fun migrateLegacyBooleanEnum(
     }
 }
 
-private fun MultiplatformSettings.readStringOrNull(key: String): String? = runCatching { getStringOrNull(key) }.getOrNull()
+private fun KmpSettings.readStringOrNull(key: String): String? = runCatching { getStringOrNull(key) }.getOrNull()
 
-private fun MultiplatformSettings.readBooleanOrNull(key: String): Boolean? = runCatching { getBooleanOrNull(key) }.getOrNull()
+private fun KmpSettings.readBooleanOrNull(key: String): Boolean? = runCatching { getBooleanOrNull(key) }.getOrNull()
 
-private fun MultiplatformSettings.readIntOrNull(key: String): Int? = runCatching { getIntOrNull(key) }.getOrNull()
+private fun KmpSettings.readIntOrNull(key: String): Int? = runCatching { getIntOrNull(key) }.getOrNull()
 
-private fun MultiplatformSettings.readLongOrNull(key: String): Long? = runCatching { getLongOrNull(key) }.getOrNull()
+private fun KmpSettings.readLongOrNull(key: String): Long? = runCatching { getLongOrNull(key) }.getOrNull()
 
-private fun MultiplatformSettings.readFloatOrNull(key: String): Float? = runCatching { getFloatOrNull(key) }.getOrNull()
+private fun KmpSettings.readFloatOrNull(key: String): Float? = runCatching { getFloatOrNull(key) }.getOrNull()

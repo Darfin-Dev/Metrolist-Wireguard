@@ -142,8 +142,8 @@ object GlobalYouTube {
 
     suspend fun close() {
         currentStreamResolver()?.close()
-        val _ = runCatching { KoinPlatform.getKoinOrNull()?.getOrNull<YouTubeCipherService>()?.dispose() }
-        val _ = runCatching { KoinPlatform.getKoinOrNull()?.getOrNull<TokenProvider>()?.close() }
+        runCatching { KoinPlatform.getKoinOrNull()?.getOrNull<YouTubeCipherService>()?.dispose() }
+        runCatching { KoinPlatform.getKoinOrNull()?.getOrNull<TokenProvider>()?.close() }
         innerTube.close()
         client.close()
     }

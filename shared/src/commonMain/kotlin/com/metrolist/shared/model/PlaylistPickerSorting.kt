@@ -27,7 +27,6 @@ fun <T, D : Comparable<D>> List<T>.sortedForPlaylistPicker(
     librarySorting: LibrarySorting,
     manualOrder: String,
     playtime: (T) -> Long?,
-    lastPlays: Map<String, Long>,
 ): List<T> =
     when (sort) {
         PlaylistPickerSort.NAME -> {
@@ -57,8 +56,6 @@ fun <T, D : Comparable<D>> List<T>.sortedForPlaylistPicker(
                 LibraryContentSort.LAST_UPDATED -> sortedByKnownValue(librarySorting.direction, lastUpdated)
                 LibraryContentSort.SONG_COUNT -> sortedByKnownValue(librarySorting.direction, songCount)
                 LibraryContentSort.PLAYTIME -> sortedByKnownValue(librarySorting.direction, playtime)
-                LibraryContentSort.MOST_PLAYED, LibraryContentSort.LAST_USED -> this
-                LibraryContentSort.RECENTLY_PLAYED -> sortedByKnownValue(librarySorting.direction) { lastPlays[id(it).removePrefix("VL")] }
                 LibraryContentSort.MANUAL -> sortedByLibraryOrder(manualOrder, id)
                 LibraryContentSort.ARTIST, LibraryContentSort.YEAR, LibraryContentSort.LENGTH, LibraryContentSort.DOWNLOADED -> this
             }

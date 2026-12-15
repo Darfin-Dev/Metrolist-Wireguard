@@ -1,4 +1,4 @@
-# Install Metrolist
+# Install Metrolist KMP
 
 Choose your platform: [Android](android.md), [iOS and iPadOS](ios.md), [Windows](windows.md), [macOS](macos.md), or [Linux](linux.md).
 

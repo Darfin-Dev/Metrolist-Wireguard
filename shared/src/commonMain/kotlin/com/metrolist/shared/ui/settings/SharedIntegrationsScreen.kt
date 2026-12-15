@@ -52,13 +52,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.metrolist.shared.api.ScrobbleApiException
-import com.metrolist.shared.api.ScrobbleFailureDisposition
 import com.metrolist.shared.api.lastfm.LastFM
 import com.metrolist.shared.api.lastfm.LastFmLoginFailure
 import com.metrolist.shared.api.lastfm.lastFmLoginFailure
 import com.metrolist.shared.api.listenbrainz.ListenBrainz
-import com.metrolist.shared.api.teal.TealFm
 import com.metrolist.shared.discord.DiscordActivity
 import com.metrolist.shared.discord.DiscordActivityBuilder
 import com.metrolist.shared.discord.DiscordAuthSession
@@ -120,53 +117,12 @@ data class IntegrationPlaybackState(
     val durationMs: Long = 0,
     val isPlaying: Boolean = false,
     val playbackSpeed: Float = 1f,
-    val isLoading: Boolean = false,
 )
 
-private var ScrobbleProvider.scrobbleEnabled: Boolean
-    get() =
-        when (this) {
-            ScrobbleProvider.LAST_FM -> Settings.shared.lastFmEnabled
-            ScrobbleProvider.LISTEN_BRAINZ -> Settings.shared.listenBrainzEnabled
-            ScrobbleProvider.SONOSPHERE -> Settings.shared.sonosphereEnabled
-            ScrobbleProvider.TEAL -> Settings.shared.tealEnabled
-        }
-    set(value) {
-        when (this) {
-            ScrobbleProvider.LAST_FM -> Settings.shared.lastFmEnabled = value
-            ScrobbleProvider.LISTEN_BRAINZ -> Settings.shared.listenBrainzEnabled = value
-            ScrobbleProvider.SONOSPHERE -> Settings.shared.sonosphereEnabled = value
-            ScrobbleProvider.TEAL -> Settings.shared.tealEnabled = value
-        }
-    }
-
-private var ScrobbleProvider.scrobbleNowPlaying: Boolean
-    get() =
-        when (this) {
-            ScrobbleProvider.LAST_FM -> Settings.shared.lastFmUseNowPlaying
-            ScrobbleProvider.LISTEN_BRAINZ -> Settings.shared.listenBrainzUseNowPlaying
-            ScrobbleProvider.SONOSPHERE -> Settings.shared.sonosphereUseNowPlaying
-            ScrobbleProvider.TEAL -> Settings.shared.tealUseNowPlaying
-        }
-    set(value) {
-        when (this) {
-            ScrobbleProvider.LAST_FM -> Settings.shared.lastFmUseNowPlaying = value
-            ScrobbleProvider.LISTEN_BRAINZ -> Settings.shared.listenBrainzUseNowPlaying = value
-            ScrobbleProvider.SONOSPHERE -> Settings.shared.sonosphereUseNowPlaying = value
-            ScrobbleProvider.TEAL -> Settings.shared.tealUseNowPlaying = value
-        }
-    }
-
-@Composable
-private fun scrobbleProviderName(provider: ScrobbleProvider): String =
-    stringResource(
-        when (provider) {
-            ScrobbleProvider.LAST_FM -> Res.string.brand_lastfm
-            ScrobbleProvider.LISTEN_BRAINZ -> Res.string.brand_listenbrainz
-            ScrobbleProvider.SONOSPHERE -> Res.string.brand_sonosphere
-            ScrobbleProvider.TEAL -> Res.string.brand_teal
-        },
-    )
+private enum class ScrobbleLoginProvider {
+    LAST_FM,
+    LISTEN_BRAINZ,
+}
 
 @Composable
 fun SharedIntegrationsScreen(
@@ -183,7 +139,7 @@ fun SharedIntegrationsScreen(
     val currentUser by DiscordRpcManager.currentUser.collectAsState()
     val discordError by DiscordRpcManager.lastError.collectAsState()
     var accountRevision by remember { mutableIntStateOf(0) }
-    var loginProvider by remember { mutableStateOf<ScrobbleProvider?>(null) }
+    var loginProvider by remember { mutableStateOf<ScrobbleLoginProvider?>(null) }
 
     LaunchedEffect(currentUser, accessToken) {
         if (accessToken.isNullOrBlank()) return@LaunchedEffect
@@ -276,7 +232,7 @@ private fun buildIntegrationsRegistry(
     connectionStatus: DiscordRpcManager.Status,
     currentUser: DiscordUser?,
     discordError: DiscordErrorInfo?,
-    onOpenLogin: (ScrobbleProvider) -> Unit,
+    onOpenLogin: (ScrobbleLoginProvider) -> Unit,
     onAccountsChanged: () -> Unit,
     onDisconnectScrobble: (ScrobbleProvider) -> Unit,
 ): SettingsUiRegistry {
@@ -286,6 +242,8 @@ private fun buildIntegrationsRegistry(
     val discordLoggedIn = !accessToken.isNullOrBlank()
     val discordSettingsEnabled = settings.enableDiscordIntegration && discordLoggedIn
     val showAllDiscordSettings = settings.enableDiscordIntegration && !discordLoggedIn
+    val lastFmAccount = ScrobbleSessions.lastFmAccount.collectAsState().value
+    val listenBrainzAccount = ScrobbleSessions.listenBrainzAccount.collectAsState().value
     val discordStatus =
         when {
             host.discordLoginInProgress || connectionStatus == DiscordRpcManager.Status.Authorizing -> {
@@ -353,12 +311,7 @@ private fun buildIntegrationsRegistry(
                 notifyDiscordChanged()
             }
         }
-        group(
-            "discordAccount",
-            stringResource(Res.string.account),
-            enabled = settings.enableDiscordIntegration,
-            footer = if (discordSettingsEnabled) stringResource(Res.string.discord_activity_sharing_hint) else null,
-        ) {
+        group("discordAccount", stringResource(Res.string.account), enabled = settings.enableDiscordIntegration) {
             if (discordError != null) {
                 custom("discordError", stringResource(Res.string.error_title)) {
                     DiscordErrorPanel(discordError, host, enabled = settings.enableDiscordIntegration)
@@ -600,136 +553,68 @@ private fun buildIntegrationsRegistry(
         }
     }
 
-    val scrobbleAccounts =
-        mapOf(
-            ScrobbleProvider.LAST_FM to ScrobbleSessions.lastFmAccount.collectAsState().value,
-            ScrobbleProvider.LISTEN_BRAINZ to ScrobbleSessions.listenBrainzAccount.collectAsState().value,
-            ScrobbleProvider.SONOSPHERE to ScrobbleSessions.sonosphereAccount.collectAsState().value,
-            ScrobbleProvider.TEAL to ScrobbleSessions.tealAccount.collectAsState().value,
-        )
-    val scrobbleProviderNames = ScrobbleProvider.entries.associateWith { scrobbleProviderName(it) }
-    var scrobbleProvider by remember {
-        mutableStateOf(
-            if (settings.lastFmSessionExpired) {
-                ScrobbleProvider.LAST_FM
-            } else {
-                ScrobbleProvider.entries.firstOrNull { it.scrobbleEnabled && scrobbleAccounts[it] != null } ?: ScrobbleProvider.LAST_FM
-            },
-        )
-    }
-    val selectedScrobbleAccount = scrobbleAccounts[scrobbleProvider]
-    val selectedScrobbleReady = scrobbleProvider.scrobbleEnabled && selectedScrobbleAccount != null
-    val activeScrobblers = ScrobbleProvider.entries.filter { it.scrobbleEnabled && scrobbleAccounts[it] != null }
-    val scrobbleTimingEnabled = activeScrobblers.isNotEmpty()
-
     builder.page(
-        id = SettingsPageId.SCROBBLING,
-        title = stringResource(Res.string.scrobbling),
+        id = SettingsPageId.LAST_FM,
+        title = stringResource(Res.string.brand_lastfm),
         subtitle =
             settingsPageSubtitle(
                 stringResource(Res.string.settings_lastfm_overview),
-                integrationStatus(
-                    ScrobbleProvider.entries.any { it.scrobbleEnabled },
-                    activeScrobblers.joinToString { scrobbleProviderNames.getValue(it) },
-                    requiresAccount = true,
-                ),
+                integrationStatus(settings.lastFmEnabled, lastFmAccount?.account, requiresAccount = true),
             ),
-        icon = MetrolistIcons.Outlined.MusicHistory,
+        icon = MetrolistIconsBrand.LastFm,
         tone = SettingsTone.ROSE,
-        searchTerms = scrobbleProviderNames.values.toList(),
     ) {
-        group("scrobbleService", "") {
-            choice(
-                id = "scrobbleService",
-                title = stringResource(Res.string.scrobble_service),
-                valueLabel = scrobbleProviderNames.getValue(scrobbleProvider),
-                choices = ScrobbleProvider.entries.map { SettingsChoice(it.name, scrobbleProviderNames.getValue(it)) },
-                selectedChoiceId = scrobbleProvider.name,
-            ) { id -> ScrobbleProvider.entries.firstOrNull { it.name == id }?.let { scrobbleProvider = it } }
-        }
-        group("scrobbleProvider", scrobbleProviderNames.getValue(scrobbleProvider)) {
-            switch(
-                id = "scrobbleProviderEnabled",
+        group("lastFmMaster", "") {
+            mainSwitch(
+                id = "lastFmEnabled",
                 title = stringResource(Res.string.scrobble_enable),
-                description =
-                    stringResource(
-                        when (scrobbleProvider) {
-                            ScrobbleProvider.LAST_FM -> Res.string.lastfm_enable_description
-                            ScrobbleProvider.LISTEN_BRAINZ -> Res.string.listenbrainz_enable_description
-                            ScrobbleProvider.SONOSPHERE -> Res.string.sonosphere_enable_description
-                            ScrobbleProvider.TEAL -> Res.string.teal_enable_description
-                        },
-                    ),
-                checked = scrobbleProvider.scrobbleEnabled,
-            ) { scrobbleProvider.scrobbleEnabled = it }
+                checked = settings.lastFmEnabled,
+                description = stringResource(Res.string.lastfm_enable_description),
+            ) { settings.lastFmEnabled = it }
         }
-        group("scrobbleAccount", stringResource(Res.string.account), enabled = scrobbleProvider.scrobbleEnabled) {
-            if (selectedScrobbleAccount == null) {
+        group("lastFmAccount", stringResource(Res.string.account), enabled = settings.lastFmEnabled) {
+            if (lastFmAccount == null) {
                 action(
-                    id = "scrobbleLogin",
-                    title =
-                        stringResource(
-                            when (scrobbleProvider) {
-                                ScrobbleProvider.LAST_FM -> Res.string.lastfm_connect_account
-                                ScrobbleProvider.LISTEN_BRAINZ -> Res.string.listenbrainz_connect_token
-                                ScrobbleProvider.SONOSPHERE -> Res.string.sonosphere_connect_token
-                                ScrobbleProvider.TEAL -> Res.string.teal_connect_account
-                            },
-                        ),
-                    description =
-                        stringResource(
-                            when (scrobbleProvider) {
-                                ScrobbleProvider.LAST_FM -> Res.string.lastfm_connect_description
-                                ScrobbleProvider.LISTEN_BRAINZ -> Res.string.listenbrainz_description
-                                ScrobbleProvider.SONOSPHERE -> Res.string.sonosphere_connect_description
-                                ScrobbleProvider.TEAL -> Res.string.teal_connect_description
-                            },
-                        ),
-                ) { onOpenLogin(scrobbleProvider) }
+                    id = "lastFmLogin",
+                    title = stringResource(Res.string.lastfm_connect_account),
+                    description = stringResource(Res.string.lastfm_connect_description),
+                ) { onOpenLogin(ScrobbleLoginProvider.LAST_FM) }
             } else {
-                if (scrobbleProvider == ScrobbleProvider.LAST_FM && settings.lastFmSessionExpired) {
+                if (settings.lastFmSessionExpired) {
                     action(
                         id = "lastFmReauth",
                         title = stringResource(Res.string.lastfm_session_expired),
                         description = stringResource(Res.string.lastfm_session_expired_description),
-                    ) { onOpenLogin(ScrobbleProvider.LAST_FM) }
+                    ) { onOpenLogin(ScrobbleLoginProvider.LAST_FM) }
                 }
-                val provider = scrobbleProvider
                 action(
-                    id = "scrobbleLogout",
-                    title =
-                        stringResource(
-                            when (provider) {
-                                ScrobbleProvider.LAST_FM -> Res.string.lastfm_logged_in_as
-                                ScrobbleProvider.LISTEN_BRAINZ -> Res.string.listenbrainz_connected_as
-                                ScrobbleProvider.SONOSPHERE, ScrobbleProvider.TEAL -> Res.string.scrobble_connected_as
-                            },
-                            selectedScrobbleAccount.account,
-                        ),
+                    id = "lastFmLogout",
+                    title = stringResource(Res.string.lastfm_logged_in_as, lastFmAccount.account),
                     description = stringResource(Res.string.scrobble_tap_to_disconnect),
                     valueLabel = stringResource(Res.string.logout),
                     confirmationMessage = stringResource(Res.string.account_logout_confirm),
-                ) { onDisconnectScrobble(provider) }
+                ) { onDisconnectScrobble(ScrobbleProvider.LAST_FM) }
             }
         }
-        group("scrobbleSettings", stringResource(Res.string.settings), enabled = selectedScrobbleReady) {
+        group(
+            "lastFmScrobbling",
+            stringResource(Res.string.settings),
+            enabled = settings.lastFmEnabled && lastFmAccount != null,
+        ) {
             switch(
-                id = "scrobbleNowPlaying",
+                id = "lastFmNowPlaying",
                 title = stringResource(Res.string.scrobble_now_playing),
-                description =
-                    stringResource(
-                        when (scrobbleProvider) {
-                            ScrobbleProvider.LAST_FM -> Res.string.lastfm_now_playing_description
-                            ScrobbleProvider.LISTEN_BRAINZ -> Res.string.listenbrainz_now_playing_description
-                            ScrobbleProvider.SONOSPHERE -> Res.string.sonosphere_now_playing_description
-                            ScrobbleProvider.TEAL -> Res.string.teal_now_playing_description
-                        },
-                    ),
-                checked = scrobbleProvider.scrobbleNowPlaying,
-                enabled = selectedScrobbleReady,
-            ) { scrobbleProvider.scrobbleNowPlaying = it }
+                description = stringResource(Res.string.lastfm_now_playing_description),
+                checked = settings.lastFmUseNowPlaying,
+                enabled = settings.lastFmEnabled && lastFmAccount != null,
+            ) { settings.lastFmUseNowPlaying = it }
         }
-        group("scrobbleTiming", stringResource(Res.string.advanced), enabled = scrobbleTimingEnabled) {
+        group(
+            "lastFmSensitivity",
+            stringResource(Res.string.advanced),
+            enabled =
+                settings.lastFmEnabled && lastFmAccount != null,
+        ) {
             slider(
                 id = "lastFmDelay",
                 title = stringResource(Res.string.scrobble_delay),
@@ -743,7 +628,7 @@ private fun buildIntegrationsRegistry(
                 value = settings.lastFmDelayPercent,
                 range = 0.1f..1f,
                 steps = 89,
-                enabled = scrobbleTimingEnabled,
+                enabled = settings.lastFmEnabled && lastFmAccount != null,
                 valueFormatter = {
                     stringResource(
                         Res.string.lastfm_scrobble_percentage,
@@ -760,7 +645,7 @@ private fun buildIntegrationsRegistry(
                 value = settings.lastFmMinDuration.toFloat(),
                 range = 10f..600f,
                 steps = 589,
-                enabled = scrobbleTimingEnabled,
+                enabled = settings.lastFmEnabled && lastFmAccount != null,
                 valueFormatter = { pluralStringResource(Res.plurals.seconds, it.toInt(), it.toInt()) },
             ) { settings.lastFmMinDuration = it.toInt() }
             slider(
@@ -771,9 +656,60 @@ private fun buildIntegrationsRegistry(
                 value = settings.lastFmMaxDelay.toFloat(),
                 range = 30f..600f,
                 steps = 569,
-                enabled = scrobbleTimingEnabled,
+                enabled = settings.lastFmEnabled && lastFmAccount != null,
                 valueFormatter = { pluralStringResource(Res.plurals.seconds, it.toInt(), it.toInt()) },
             ) { settings.lastFmMaxDelay = it.toInt() }
+        }
+    }
+
+    builder.page(
+        id = SettingsPageId.LISTEN_BRAINZ,
+        title = stringResource(Res.string.brand_listenbrainz),
+        subtitle =
+            settingsPageSubtitle(
+                stringResource(Res.string.settings_listenbrainz_overview),
+                integrationStatus(settings.listenBrainzEnabled, listenBrainzAccount?.account, requiresAccount = true),
+            ),
+        icon = MetrolistIcons.Outlined.MusicNote,
+        tone = SettingsTone.PURPLE,
+    ) {
+        group("listenBrainzMaster", "") {
+            mainSwitch(
+                id = "listenBrainzEnabled",
+                title = stringResource(Res.string.scrobble_enable),
+                checked = settings.listenBrainzEnabled,
+                description = stringResource(Res.string.listenbrainz_enable_description),
+            ) { settings.listenBrainzEnabled = it }
+        }
+        group("listenBrainzAccount", stringResource(Res.string.account), enabled = settings.listenBrainzEnabled) {
+            if (listenBrainzAccount == null) {
+                action(
+                    id = "listenBrainzLogin",
+                    title = stringResource(Res.string.listenbrainz_connect_token),
+                    description = stringResource(Res.string.listenbrainz_description),
+                ) { onOpenLogin(ScrobbleLoginProvider.LISTEN_BRAINZ) }
+            } else {
+                action(
+                    id = "listenBrainzLogout",
+                    title = stringResource(Res.string.listenbrainz_connected_as, listenBrainzAccount.account),
+                    description = stringResource(Res.string.scrobble_tap_to_disconnect),
+                    valueLabel = stringResource(Res.string.logout),
+                    confirmationMessage = stringResource(Res.string.account_logout_confirm),
+                ) { onDisconnectScrobble(ScrobbleProvider.LISTEN_BRAINZ) }
+            }
+        }
+        group(
+            "listenBrainzScrobbling",
+            stringResource(Res.string.settings),
+            enabled = settings.listenBrainzEnabled && listenBrainzAccount != null,
+        ) {
+            switch(
+                id = "listenBrainzNowPlaying",
+                title = stringResource(Res.string.scrobble_now_playing),
+                description = stringResource(Res.string.listenbrainz_now_playing_description),
+                checked = settings.listenBrainzUseNowPlaying,
+                enabled = settings.listenBrainzEnabled && listenBrainzAccount != null,
+            ) { settings.listenBrainzUseNowPlaying = it }
         }
     }
 
@@ -826,7 +762,8 @@ private fun buildIntegrationsRegistry(
         stringResource(Res.string.integrations),
         *listOfNotNull(
             SettingsPageId.DISCORD,
-            SettingsPageId.SCROBBLING,
+            SettingsPageId.LAST_FM,
+            SettingsPageId.LISTEN_BRAINZ,
             SettingsPageId.DEVICE_CONNECT.takeIf { host.deviceConnect != null },
             SettingsPageId.LISTEN_TOGETHER.takeIf { host.listenTogetherManager != null || host.onOpenListenTogether != null },
             SettingsPageId.CAR_LIGHTS.takeIf { host.carLightsSettings != null },
@@ -867,7 +804,6 @@ internal fun buildMobileDiscordPlaybackUpdate(
                 null
             },
         isPlaying = playback?.isPlaying == true,
-        isLoading = playback?.isLoading == true,
     )
 
 internal fun buildDiscordActivity(
@@ -882,14 +818,7 @@ internal fun buildDiscordActivity(
     val song = playback.song
     val artist = song.artists.joinToString { it.name }.ifBlank { unknownArtist }
     val duration = playback.durationMs.takeIf { it > 0 } ?: song.duration?.times(1000L).orEmptyDuration()
-    val timestamps =
-        discordPlaybackTimestamps(
-            now,
-            playback.positionMs,
-            duration,
-            playback.playbackSpeed,
-            playback.isPlaying && !playback.isLoading,
-        )
+    val timestamps = discordPlaybackTimestamps(now, playback.positionMs, duration, playback.playbackSpeed, playback.isPlaying)
     return DiscordActivityBuilder.build(
         song = song,
         artistName = artist,
@@ -965,8 +894,7 @@ private fun refreshDiscordPresence(
                     button2Default = strings.button2Default,
                 ),
                 playback.song.id,
-                playback.isPlaying && !playback.isLoading,
-                isLoading = playback.isLoading,
+                playback.isPlaying,
             )
         }
     host.onMessage(
@@ -1030,7 +958,7 @@ private fun discordErrorMessage(type: String): String =
 
 @Composable
 private fun ScrobbleLoginDialog(
-    provider: ScrobbleProvider,
+    provider: ScrobbleLoginProvider,
     onOpenUrl: (String) -> Unit,
     onDismiss: () -> Unit,
     onConnected: () -> Unit,
@@ -1042,49 +970,31 @@ private fun ScrobbleLoginDialog(
     val serverUrl = remember(provider) { TextFieldState(Settings.shared.listenBrainzApiUrl) }
     var connecting by remember(provider) { mutableStateOf(false) }
     var error by remember(provider) { mutableStateOf<String?>(null) }
-    val needsUsername = provider == ScrobbleProvider.LAST_FM || provider == ScrobbleProvider.TEAL
+    val isLastFm = provider == ScrobbleLoginProvider.LAST_FM
     val invalidLastFm = stringResource(Res.string.lastfm_invalid_credentials)
-    val connectionFailed = stringResource(Res.string.scrobble_connection_failed)
+    val lastFmConnectionFailed = stringResource(Res.string.scrobble_connection_failed)
     val lastFmServiceError = stringResource(Res.string.lastfm_service_error)
     val invalidLastFmSession = stringResource(Res.string.lastfm_login_session_invalid)
     val listenBrainzFailed = stringResource(Res.string.listenbrainz_connect_failed)
     val invalidServerUrl = stringResource(Res.string.listenbrainz_invalid_server_url)
-    val invalidTeal = stringResource(Res.string.teal_invalid_credentials)
-    val tokenUrl =
-        when (provider) {
-            ScrobbleProvider.LAST_FM -> null
-            ScrobbleProvider.LISTEN_BRAINZ -> "https://listenbrainz.org/settings/"
-            ScrobbleProvider.SONOSPHERE -> "https://sonosphere.fm/settings/applications"
-            ScrobbleProvider.TEAL -> "https://bsky.app/settings/app-passwords"
-        }
 
     AlertDialog(
         onDismissRequest = { if (!connecting) onDismiss() },
         title = {
             Text(
                 stringResource(
-                    when (provider) {
-                        ScrobbleProvider.LAST_FM -> Res.string.lastfm_connect_title
-                        ScrobbleProvider.LISTEN_BRAINZ -> Res.string.listenbrainz_connect_title
-                        ScrobbleProvider.SONOSPHERE -> Res.string.sonosphere_connect_title
-                        ScrobbleProvider.TEAL -> Res.string.teal_connect_title
-                    },
+                    if (isLastFm) Res.string.lastfm_connect_title else Res.string.listenbrainz_connect_title,
                 ),
             )
         },
         text = {
             Column(modifier = Modifier.width(IntrinsicSize.Min), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (provider == ScrobbleProvider.TEAL) {
-                    Text(stringResource(Res.string.teal_public_notice), style = MaterialTheme.typography.bodyMedium)
-                }
-                if (needsUsername) {
+                if (isLastFm) {
                     OutlinedTextField(
                         state = username,
                         modifier = Modifier.semantics { contentType = ContentType.Username },
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
-                        label = {
-                            Text(stringResource(if (provider == ScrobbleProvider.TEAL) Res.string.teal_handle else Res.string.username))
-                        },
+                        label = { Text(stringResource(Res.string.username)) },
                         lineLimits = TextFieldLineLimits.SingleLine,
                         enabled = !connecting,
                     )
@@ -1096,19 +1006,14 @@ private fun ScrobbleLoginDialog(
                     label = {
                         Text(
                             stringResource(
-                                when (provider) {
-                                    ScrobbleProvider.LAST_FM -> Res.string.password
-                                    ScrobbleProvider.LISTEN_BRAINZ -> Res.string.listenbrainz_user_token
-                                    ScrobbleProvider.SONOSPHERE -> Res.string.sonosphere_token
-                                    ScrobbleProvider.TEAL -> Res.string.teal_app_password
-                                },
+                                if (isLastFm) Res.string.password else Res.string.listenbrainz_user_token,
                             ),
                         )
                     },
                     enabled = !connecting,
                     textObfuscationMode = TextObfuscationMode.Hidden,
                 )
-                if (provider == ScrobbleProvider.LISTEN_BRAINZ) {
+                if (!isLastFm) {
                     OutlinedTextField(
                         state = serverUrl,
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri),
@@ -1118,18 +1023,8 @@ private fun ScrobbleLoginDialog(
                         lineLimits = TextFieldLineLimits.SingleLine,
                         enabled = !connecting,
                     )
-                }
-                tokenUrl?.let { url ->
-                    TextButton(onClick = { onOpenUrl(url) }, shapes = ButtonDefaults.shapes()) {
-                        Text(
-                            stringResource(
-                                when (provider) {
-                                    ScrobbleProvider.SONOSPHERE -> Res.string.sonosphere_token
-                                    ScrobbleProvider.TEAL -> Res.string.teal_app_password
-                                    else -> Res.string.listenbrainz_user_token
-                                },
-                            ),
-                        )
+                    TextButton(onClick = { onOpenUrl("https://listenbrainz.org/settings/") }, shapes = ButtonDefaults.shapes()) {
+                        Text(stringResource(Res.string.listenbrainz_user_token))
                         Spacer(Modifier.width(8.dp))
                         Icon(MetrolistIcons.AutoMirrored.Filled.OpenInNew, stringResource(Res.string.open_website))
                     }
@@ -1137,11 +1032,10 @@ private fun ScrobbleLoginDialog(
                 TextButton(
                     onClick = {
                         onOpenUrl(
-                            when (provider) {
-                                ScrobbleProvider.LAST_FM -> "https://www.last.fm/join"
-                                ScrobbleProvider.LISTEN_BRAINZ -> "https://listenbrainz.org/login/musicbrainz/?login_hint=register"
-                                ScrobbleProvider.SONOSPHERE -> "https://sonosphere.fm/join"
-                                ScrobbleProvider.TEAL -> "https://bsky.app/"
+                            if (isLastFm) {
+                                "https://www.last.fm/join"
+                            } else {
+                                "https://listenbrainz.org/login/musicbrainz/?login_hint=register"
                             },
                         )
                     },
@@ -1156,73 +1050,42 @@ private fun ScrobbleLoginDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = !connecting && credential.isNotBlank() && (!needsUsername || username.text.isNotBlank()),
+                enabled = !connecting && credential.isNotBlank() && (!isLastFm || username.text.isNotBlank()),
                 onClick = {
                     connecting = true
                     error = null
                     scope.launch {
-                        when (provider) {
-                            ScrobbleProvider.LAST_FM -> {
-                                LastFM
-                                    .getMobileSession(GlobalYouTube.client, username.text.toString().trim(), credential)
-                                    .onSuccess { response ->
-                                        val session = response.session
-                                        if (session == null) {
-                                            error = invalidLastFmSession
-                                        } else {
-                                            ScrobbleSessions.connectLastFm(session.name, session.key)
-                                            onConnected()
-                                        }
-                                    }.onFailure {
-                                        error =
-                                            when (it.lastFmLoginFailure()) {
-                                                LastFmLoginFailure.INVALID_CREDENTIALS -> invalidLastFm
-                                                LastFmLoginFailure.CONNECTION -> connectionFailed
-                                                LastFmLoginFailure.SERVICE -> lastFmServiceError
-                                            }
+                        if (isLastFm) {
+                            LastFM
+                                .getMobileSession(GlobalYouTube.client, username.text.toString().trim(), credential)
+                                .onSuccess { response ->
+                                    val session = response.session
+                                    if (session == null) {
+                                        error = invalidLastFmSession
+                                    } else {
+                                        ScrobbleSessions.connectLastFm(session.name, session.key)
+                                        onConnected()
                                     }
-                            }
-
-                            ScrobbleProvider.LISTEN_BRAINZ -> {
-                                val apiRoot = ListenBrainz.normalizeApiRoot(serverUrl.text.toString())
-                                if (apiRoot == null) {
-                                    error = invalidServerUrl
-                                } else {
-                                    ListenBrainz
-                                        .validateToken(GlobalYouTube.client, credential.trim(), apiRoot)
-                                        .onSuccess { user ->
-                                            ScrobbleSessions.connectListenBrainz(user.username, credential.trim(), apiRoot)
-                                            onConnected()
-                                        }.onFailure {
-                                            error = listenBrainzFailed
+                                }.onFailure {
+                                    error =
+                                        when (it.lastFmLoginFailure()) {
+                                            LastFmLoginFailure.INVALID_CREDENTIALS -> invalidLastFm
+                                            LastFmLoginFailure.CONNECTION -> lastFmConnectionFailed
+                                            LastFmLoginFailure.SERVICE -> lastFmServiceError
                                         }
                                 }
-                            }
-
-                            ScrobbleProvider.SONOSPHERE -> {
+                        } else {
+                            val apiRoot = ListenBrainz.normalizeApiRoot(serverUrl.text.toString())
+                            if (apiRoot == null) {
+                                error = invalidServerUrl
+                            } else {
                                 ListenBrainz
-                                    .validateToken(GlobalYouTube.client, credential.trim(), ListenBrainz.SONOSPHERE_API_ROOT)
+                                    .validateToken(GlobalYouTube.client, credential.trim(), apiRoot)
                                     .onSuccess { user ->
-                                        ScrobbleSessions.connectSonosphere(user.username, credential.trim())
+                                        ScrobbleSessions.connectListenBrainz(user.username, credential.trim(), apiRoot)
                                         onConnected()
                                     }.onFailure {
-                                        error = connectionFailed
-                                    }
-                            }
-
-                            ScrobbleProvider.TEAL -> {
-                                TealFm
-                                    .login(GlobalYouTube.client, username.text.toString(), credential.trim())
-                                    .onSuccess { session ->
-                                        ScrobbleSessions.connectTeal(session, credential.trim())
-                                        onConnected()
-                                    }.onFailure {
-                                        error =
-                                            if (it is ScrobbleApiException && it.disposition != ScrobbleFailureDisposition.RETRY) {
-                                                invalidTeal
-                                            } else {
-                                                connectionFailed
-                                            }
+                                        error = listenBrainzFailed
                                     }
                             }
                         }

@@ -339,7 +339,7 @@ internal class DesktopVideoLifecycle(
         if (originalAudioPlayback?.songId == song.id && player.currentPlaybackResource.value?.musicVideoId == resource.musicVideoId) {
             return true
         }
-        var original =
+        val original =
             originalAudioPlayback?.takeIf { it.songId == song.id }
                 ?: originalAudioResource(song.id, originalResource)?.let { OriginalAudioPlayback(song.id, it, mvPositionMap) }
                 ?: return false
@@ -356,9 +356,6 @@ internal class DesktopVideoLifecycle(
                     handoffPosition = { position -> counterpartPlaybackPosition(position, positionMap, switchToVideo = true) },
                     shouldCommit = { status().song?.id == song.id && (UiState.showVideoViewer || UiState.showVideoFullscreen) },
                     recoveryPlaybackInstanceId = playbackInstanceId,
-                    onOutgoingResource = { outgoing ->
-                        originalAudioResource(song.id, outgoing)?.let { original = original.copy(resource = it) }
-                    },
                 )
             }
         if (switched) {
@@ -667,17 +664,16 @@ internal class DesktopVideoLifecycle(
                 404, 410, 416 -> PlaybackFailureCategory.URL_EXPIRED
                 else -> PlaybackFailureCategory.UNKNOWN
             }
-        val _ =
-            runCatching {
-                resolver.reportPlaybackFailure(
-                    videoId = resource.videoId,
-                    clientName = resource.videoClientName ?: resource.clientName,
-                    responseCode = statusCode,
-                    profileId = resource.videoProfileId ?: resource.profileId,
-                    hints = track.toContentHints(wantVideo = true),
-                    category = category,
-                )
-            }
+        runCatching {
+            resolver.reportPlaybackFailure(
+                videoId = resource.videoId,
+                clientName = resource.clientName,
+                responseCode = statusCode,
+                profileId = resource.profileId,
+                hints = track.toContentHints(),
+                category = category,
+            )
+        }
     }
 
     private fun startVideoStallWatchdog() {
@@ -840,7 +836,7 @@ internal class DesktopVideoLifecycle(
                         return@launch
                     }
                     val videoUrl = resource.videoUrl
-                    val videoHeaders = resource.videoHeaders ?: resource.headers
+                    val videoHeaders = resource.headers
 
                     val hasPot = videoUrl?.let { it.contains("&pot=") || it.contains("?pot=") } ?: false
                     val urlHost = videoUrl?.let { runCatching { URI(it).host }.getOrNull() } ?: "null"
@@ -886,7 +882,7 @@ internal class DesktopVideoLifecycle(
                                     val freshResource = refreshVideoResource()
                                     if (freshResource != null) {
                                         val freshVideoUrl = freshResource.videoUrl
-                                        val freshHeaders = freshResource.videoHeaders ?: freshResource.headers
+                                        val freshHeaders = freshResource.headers
                                         if (freshResource.hasVideo) {
                                             loadedInner =
                                                 withContext(Dispatchers.IO) {

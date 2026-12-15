@@ -13,6 +13,9 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 
@@ -38,7 +41,13 @@ fun Modifier.navigationPageSource(albumArtworkSource: String? = null): Modifier 
         .onPreviewKeyEvent {
             if (it.type == KeyEventType.KeyDown) offer()
             false
-        }.then(PressOfferElement(::offer))
+        }.pointerInput(source, state, albumArtworkSource) {
+            awaitPointerEventScope {
+                while (true) {
+                    if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) offer()
+                }
+            }
+        }
 }
 
 private class NavigationPageSource {

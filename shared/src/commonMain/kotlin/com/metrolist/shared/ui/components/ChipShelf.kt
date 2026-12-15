@@ -52,7 +52,6 @@ fun <T> ChipShelf(
     contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp),
     leadingContent: (@Composable () -> Unit)? = null,
     scrollState: ScrollState = rememberScrollState(),
-    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier =
@@ -95,7 +94,6 @@ fun <T> ChipShelf(
                 },
             )
         }
-        trailingContent?.invoke()
     }
 }
 

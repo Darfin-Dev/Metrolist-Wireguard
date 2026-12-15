@@ -80,9 +80,6 @@ import com.metrolist.shared.ui.components.focusOutline
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.utils.DragScrollableColumn
 import com.metrolist.shared.ui.utils.desktopArrowScroll
-import com.metrolist.shared.utils.containsNormalized
-import com.metrolist.shared.utils.normalizeForSearch
-import com.metrolist.shared.utils.normalizeForSearchWithSourceRanges
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -296,44 +293,40 @@ private fun highlightSearchMatches(
     text: String,
     query: String,
 ): AnnotatedString {
-    val match = query.normalizeForSearch().trim()
+    val match = query.trim()
     if (match.isEmpty()) return AnnotatedString(text)
-    val normalized = text.normalizeForSearchWithSourceRanges()
-    val foldedText = normalized.text
-    if (foldedText.isEmpty()) return AnnotatedString(text)
     return buildAnnotatedString {
         var currentIndex = 0
-        var foldedIndex = 0
-        while (foldedIndex < foldedText.length) {
-            val matchIndex = foldedText.indexOf(match, startIndex = foldedIndex)
-            if (matchIndex < 0) break
-            val origStart = normalized.sourceStarts[matchIndex]
-            val origEnd = normalized.sourceEnds[matchIndex + match.length - 1]
-            if (origStart >= currentIndex) {
-                append(text.substring(currentIndex, origStart))
-                withStyle(
-                    SpanStyle(
-                        color = Color(0xFF211A00),
-                        background = Color(0xFFFFD54F),
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                ) {
-                    append(text.substring(origStart, origEnd))
-                }
-                currentIndex = origEnd
+        while (currentIndex < text.length) {
+            val matchIndex = text.indexOf(match, startIndex = currentIndex, ignoreCase = true)
+            if (matchIndex < 0) {
+                append(text.substring(currentIndex))
+                break
             }
-            foldedIndex = matchIndex + match.length
+            append(text.substring(currentIndex, matchIndex))
+            withStyle(
+                SpanStyle(
+                    color = Color(0xFF211A00),
+                    background = Color(0xFFFFD54F),
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            ) {
+                append(text.substring(matchIndex, matchIndex + match.length))
+            }
+            currentIndex = matchIndex + match.length
         }
-        if (currentIndex < text.length) append(text.substring(currentIndex))
     }
 }
+
+// Lowercasing Turkish capital İ introduces a combining dot; keep ordinary dotted i searchable.
+private fun String.settingsSearchFold(): String = lowercase().replace("i\u0307", "i")
 
 @Composable
 internal fun rememberSettingsSearchResults(
     registry: SettingsUiRegistry,
     query: String,
 ): List<SettingsSearchResult> {
-    val normalized = query.normalizeForSearch().trim()
+    val normalized = query.trim().settingsSearchFold()
     val listenTogetherEnabled = Settings.shared.listenTogetherEnabled
     return remember(registry, normalized, listenTogetherEnabled) {
         settingsSearchResults(registry, normalized, listenTogetherEnabled)
@@ -344,18 +337,20 @@ internal fun settingsSearchResults(
     registry: SettingsUiRegistry,
     normalized: String,
     listenTogetherEnabled: Boolean,
-): List<SettingsSearchResult> {
-    val foldedQuery = normalized.normalizeForSearch().trim()
-    return if (foldedQuery.isEmpty()) {
+): List<SettingsSearchResult> =
+    if (normalized.isBlank()) {
         emptyList()
     } else {
         registry.pages
             .filter { it.id != SettingsPageId.LISTEN_TOGETHER || listenTogetherEnabled }
             .flatMap { page ->
                 buildList {
-                    val matchingTerm = page.searchTerms.firstOrNull { it.containsNormalized(foldedQuery) }
-                    if (page.title.containsNormalized(foldedQuery) ||
-                        page.subtitle.orEmpty().containsNormalized(foldedQuery) ||
+                    val matchingTerm = page.searchTerms.firstOrNull { it.contains(normalized, ignoreCase = true) }
+                    if (page.title.settingsSearchFold().contains(normalized) ||
+                        page.subtitle
+                            .orEmpty()
+                            .settingsSearchFold()
+                            .contains(normalized) ||
                         matchingTerm != null
                     ) {
                         add(SettingsSearchResult(page, null, matchingTerm))
@@ -371,12 +366,16 @@ internal fun settingsSearchResults(
                                 ) {
                                     return@forEach
                                 }
-                                val titleMatches = item.title.containsNormalized(foldedQuery)
-                                val descriptionMatches = item.description.orEmpty().containsNormalized(foldedQuery)
-                                val groupMatches = group.title.containsNormalized(foldedQuery)
+                                val titleMatches = item.title.settingsSearchFold().contains(normalized)
+                                val descriptionMatches =
+                                    item.description
+                                        .orEmpty()
+                                        .settingsSearchFold()
+                                        .contains(normalized)
+                                val groupMatches = group.title.settingsSearchFold().contains(normalized)
                                 val matchingValue =
                                     (item.choices.map { it.label } + listOfNotNull(item.valueLabel))
-                                        .firstOrNull { it.containsNormalized(foldedQuery) }
+                                        .firstOrNull { it.contains(normalized, ignoreCase = true) }
                                 if (titleMatches || descriptionMatches || groupMatches || matchingValue != null) {
                                     val context =
                                         when {
@@ -393,4 +392,3 @@ internal fun settingsSearchResults(
                 }
             }.distinctBy { it.page.id to it.item?.id }
     }
-}

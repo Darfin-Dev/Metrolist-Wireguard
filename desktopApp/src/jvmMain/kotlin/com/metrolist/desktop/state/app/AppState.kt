@@ -157,12 +157,11 @@ object AppState {
         val composeClipboard = activeClipboard
         if (WaylandScale.isNativeWaylandActive() && composeClipboard != null) {
             scope.launch {
-                val _ =
-                    runCatching {
-                        composeClipboard.setClipEntry(ClipEntry(StringSelection(text)))
-                        onCopied()
-                        snackbarHostState.showSnackbar(getString(Res.string.copied))
-                    }
+                runCatching {
+                    composeClipboard.setClipEntry(ClipEntry(StringSelection(text)))
+                    onCopied()
+                    snackbarHostState.showSnackbar(getString(Res.string.copied))
+                }
             }
             return
         }
@@ -247,6 +246,6 @@ object AppState {
         scope.coroutineContext[Job]?.cancelAndJoin()
         DiscordRpcManager
             .destroy()
-        val _ = runCatching { GlobalYouTube.close() }
+        runCatching { GlobalYouTube.close() }
     }
 }

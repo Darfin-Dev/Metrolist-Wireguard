@@ -7,8 +7,6 @@ package com.metrolist.shared.backup
 
 import androidx.sqlite.SQLiteDriver
 import com.metrolist.shared.db.MusicDatabase
-import okio.buffer
-import okio.source
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
@@ -34,12 +32,10 @@ suspend fun MusicDatabase.importForeignBackup(
 ): ForeignImportSummary {
     val importStaging = createImportStagingDirectory(stagingDirectory)
     try {
-        val buffered = input.source().buffer()
-        buffered.readBitChordBackupOrNull()?.let { return importForeignLibrary(it) }
         val library =
-            stageForeignDatabases(buffered.inputStream(), importStaging.directory).firstNotNullOfOrNull { candidate ->
+            stageForeignDatabases(input, importStaging.directory).firstNotNullOfOrNull { candidate ->
                 driver.open(candidate.path).use { connection ->
-                    connection.readForeignLibraryOrNull()
+                    connection.takeIf { it.detectForeignLibraryFamily() != null }?.readForeignLibrary()
                 }
             } ?: throw UnsupportedForeignLibraryException()
         return importForeignLibrary(library.withPrismArchive(importStaging.directory))

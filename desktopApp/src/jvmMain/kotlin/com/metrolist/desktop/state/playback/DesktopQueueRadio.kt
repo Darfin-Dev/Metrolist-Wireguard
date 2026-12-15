@@ -5,7 +5,6 @@ import com.metrolist.shared.model.RadioRecommendationHistory
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.buildRadioQueueRecommendations
 import com.metrolist.shared.playback.MusicQueue
-import com.metrolist.shared.playback.MusicQueueSnapshot
 import com.metrolist.shared.playback.QUEUE_SOURCE_AUTO_MIX
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.Settings
@@ -32,7 +31,6 @@ internal class DesktopQueueRadio(
     private var prefetchJob: Job? = null
     private val queuedIds = linkedSetOf<String>()
     private var continuation: String? = null
-    private var pendingPage: RadioQueuePage? = null
 
     // Classic mode keeps YouTube's order: songs not yet enqueued from the last
     // fetched page are served before fetching the next one.
@@ -42,14 +40,12 @@ internal class DesktopQueueRadio(
     fun reset() {
         cancelPrefetch()
         continuation = null
-        pendingPage = null
         pendingClassicSongs = emptyList()
     }
 
     fun acceptBootstrap(bootstrap: DesktopRadioBootstrap) {
         cancelPrefetch()
         continuation = bootstrap.page.continuation
-        pendingPage = null
         radioClassicMode = bootstrap.classic
         pendingClassicSongs = emptyList()
     }
@@ -90,7 +86,6 @@ internal class DesktopQueueRadio(
         seed: SongItem,
         playImmediately: Boolean,
         shouldCommit: () -> Boolean,
-        acceptCandidate: (suspend (MusicQueueSnapshot) -> Boolean)? = null,
     ): SongItem? {
         val classic = Settings.shared.classicRecommendations
 
@@ -107,7 +102,6 @@ internal class DesktopQueueRadio(
                 if (radioClassicMode != classic) {
                     radioClassicMode = classic
                     continuation = null
-                    pendingPage = null
                     pendingClassicSongs = emptyList()
                 }
 
@@ -122,8 +116,8 @@ internal class DesktopQueueRadio(
                 // Re-filter the buffer: the blocked/hidden policy may have changed
                 // since those songs were fetched.
                 val buffered = if (classic) currentFilter(pendingClassicSongs) else emptyList()
-                var page = pendingPage
-                if (buffered.size < limit && page == null) {
+                var page: RadioQueuePage? = null
+                if (buffered.size < limit) {
                     // The top-up fetch is best-effort while saved songs remain:
                     // a failed request must not stop autoplay.
                     val token = continuation
@@ -147,27 +141,13 @@ internal class DesktopQueueRadio(
                             ) ?: return@withLock null
                         }
                 }
+                if (page != null) continuation = page.continuation
                 // The buffered path skips select()'s freshness check; recheck here.
                 if (!canLoad()) return@withLock null
                 val fetched = page?.songs.orEmpty()
                 // Blocking can change while the top-up request is suspended.
-                val available = currentFilter(buffered + fetched)
+                val available = if (classic) currentFilter(buffered + fetched) else fetched
                 val candidates = available.take(limit)
-                if (acceptCandidate != null) {
-                    // Retain fetched suggestions without consuming the buffer or continuation.
-                    pendingPage = page
-                    val current = queue.snapshot()
-                    val candidate =
-                        MusicQueue().apply {
-                            restore(current)
-                            candidates
-                                .filterNot { it.id in queuedIds || current.displayedItems.any { queued -> queued.id == it.id } }
-                                .forEach { addToQueue(it.copy(queueSourceTitle = QUEUE_SOURCE_AUTO_MIX)) }
-                        }
-                    if (!acceptCandidate(candidate.snapshot()) || !canLoad() || queue.snapshots.value != current) return@withLock null
-                }
-                pendingPage = null
-                if (page != null) continuation = page.continuation
                 pendingClassicSongs = if (classic) available.drop(limit) else emptyList()
                 var changed = false
                 for (song in candidates) {
@@ -183,7 +163,6 @@ internal class DesktopQueueRadio(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (acceptCandidate != null) throw error
                 Logger.w("PlayerState", "Failed to load recommendations (${error::class.simpleName})")
                 null
             }

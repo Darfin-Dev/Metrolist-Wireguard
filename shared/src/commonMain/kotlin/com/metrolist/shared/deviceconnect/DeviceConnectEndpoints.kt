@@ -54,9 +54,4 @@ internal class DeviceConnectEndpoints {
         candidates.clear()
         authenticatedIds.clear()
     }
-
-    fun retain(deviceIds: Set<String>) {
-        candidates.keys.retainAll(deviceIds)
-        authenticatedIds.retainAll(deviceIds)
-    }
 }

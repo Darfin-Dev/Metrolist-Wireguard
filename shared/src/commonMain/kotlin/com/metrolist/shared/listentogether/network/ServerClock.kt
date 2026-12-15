@@ -2,6 +2,7 @@ package com.metrolist.shared.listentogether.network
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.math.max
 
 class ServerClock(
     private val elapsedRealtime: () -> Long,
@@ -23,10 +24,7 @@ class ServerClock(
         if (clientTime !in 0L..receivedAt || receivedAt - clientTime > MAX_SAMPLE_AGE_MS) return false
         if (serverReceiveTime !in 1..serverSendTime) return false
 
-        val elapsed = receivedAt - clientTime
-        val processing = serverSendTime - serverReceiveTime
-        if (processing > elapsed) return false
-        val roundTrip = elapsed - processing
+        val roundTrip = max(0L, (receivedAt - clientTime) - (serverSendTime - serverReceiveTime))
         if (roundTrip > MAX_ROUND_TRIP_MS) return false
         val currentState = state.value
         if (currentState.bestRoundTripMs != Long.MAX_VALUE && roundTrip > currentState.bestRoundTripMs + MAX_RTT_INCREASE_MS) {
@@ -58,10 +56,7 @@ class ServerClock(
     ): Long {
         if (!isPlaying || effectiveAtServerTime == null || effectiveAtServerTime <= 0L) return clamp(position, duration)
         val serverNow = serverTimeNow() ?: return clamp(position, duration)
-        val base = clamp(position, duration)
-        if (serverNow <= effectiveAtServerTime) return base
-        val elapsed = serverNow - effectiveAtServerTime
-        return clamp(base + minOf(elapsed, Long.MAX_VALUE - base), duration)
+        return clamp(position + max(0L, serverNow - effectiveAtServerTime), duration)
     }
 
     fun reset() {

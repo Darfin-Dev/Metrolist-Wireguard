@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -40,8 +39,6 @@ fun AsyncImage(
     error: Painter? = null,
     previewUrl: String? = null,
     saturation: Float = 1f,
-    showPlaceholderBackground: Boolean = true,
-    onImageLoaded: ((Boolean) -> Unit)? = null,
 ) {
     val context = LocalPlatformContext.current
     val sizeResolver = rememberConstraintsSizeResolver()
@@ -60,104 +57,39 @@ fun AsyncImage(
                 .build()
         }
     val painter = rememberAsyncImagePainter(model = request, contentScale = contentScale)
-    ShareMiniPlayerArtwork(url, painter)
-    if (onImageLoaded != null) {
-        LaunchedEffect(painter, url) {
-            painter.state.collect { state ->
-                onImageLoaded(state is AsyncImagePainter.State.Success)
-            }
-        }
-    }
+    val state by painter.state.collectAsState()
+    ShareMiniPlayerArtwork(url, (state as? AsyncImagePainter.State.Success)?.result)
+    val errorPainter = error.takeIf { state is AsyncImagePainter.State.Error }
+    val showImage = state is AsyncImagePainter.State.Success || errorPainter != null
 
     val saturationFilter =
         remember(saturation) {
-            if (saturation == 1f) null else ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(saturation) })
+            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(saturation) })
         }
 
     Box(
         modifier =
             (if (shape != null) modifier.clip(shape) else modifier)
                 .then(sizeResolver)
-                .then(
-                    if (isDesktop && showPlaceholderBackground) {
-                        Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    } else {
-                        Modifier
-                    },
-                ),
+                .then(if (isDesktop) Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh) else Modifier),
     ) {
-        if (showPlaceholderBackground && !url.isNullOrBlank() && preview == null) {
-            AsyncImagePlaceholderOverlay(
-                painter = painter,
-                hasErrorPainter = error != null,
-                url = url,
-                previewUrl = previewUrl,
-                contentScale = contentScale,
-                alignment = alignment,
-                saturation = saturation,
-            )
+        if (!url.isNullOrBlank() && !showImage && preview == null) {
+            if (previewUrl != null && previewUrl != url) {
+                AsyncImage(previewUrl, Modifier.fillMaxSize(), contentScale = contentScale, alignment = alignment, saturation = saturation)
+            } else {
+                ImageLoadingPlaceholder(
+                    modifier = Modifier.fillMaxSize(),
+                    animated = state !is AsyncImagePainter.State.Error,
+                )
+            }
         }
-        if (error != null) {
-            AsyncImageWithError(
-                painter = painter,
-                error = error,
-                contentDescription = contentDescription,
-                contentScale = contentScale,
-                alignment = alignment,
-                colorFilter = saturationFilter,
-            )
-        } else {
-            Image(
-                painter = painter,
-                contentDescription = contentDescription,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = contentScale,
-                alignment = alignment,
-                colorFilter = saturationFilter,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AsyncImagePlaceholderOverlay(
-    painter: AsyncImagePainter,
-    hasErrorPainter: Boolean,
-    url: String,
-    previewUrl: String?,
-    contentScale: ContentScale,
-    alignment: Alignment,
-    saturation: Float,
-) {
-    val state by painter.state.collectAsState()
-    val showImage = state is AsyncImagePainter.State.Success || (hasErrorPainter && state is AsyncImagePainter.State.Error)
-    if (showImage) return
-    if (previewUrl != null && previewUrl != url) {
-        AsyncImage(previewUrl, Modifier.fillMaxSize(), contentScale = contentScale, alignment = alignment, saturation = saturation)
-    } else {
-        ImageLoadingPlaceholder(
+        Image(
+            painter = errorPainter ?: painter,
+            contentDescription = contentDescription,
             modifier = Modifier.fillMaxSize(),
-            animated = state is AsyncImagePainter.State.Loading,
+            contentScale = contentScale,
+            alignment = alignment,
+            colorFilter = saturationFilter,
         )
     }
-}
-
-@Composable
-private fun AsyncImageWithError(
-    painter: AsyncImagePainter,
-    error: Painter,
-    contentDescription: String?,
-    contentScale: ContentScale,
-    alignment: Alignment,
-    colorFilter: ColorFilter?,
-) {
-    val state by painter.state.collectAsState()
-    Image(
-        painter = if (state is AsyncImagePainter.State.Error) error else painter,
-        contentDescription = contentDescription,
-        modifier = Modifier.fillMaxSize(),
-        contentScale = contentScale,
-        alignment = alignment,
-        colorFilter = colorFilter,
-    )
 }

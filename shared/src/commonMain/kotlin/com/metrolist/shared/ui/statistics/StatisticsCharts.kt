@@ -27,10 +27,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -38,7 +34,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,7 +73,6 @@ import com.metrolist.shared.ui.screens.StatisticsPeriod
 import com.metrolist.shared.ui.utils.carouselScroll
 import com.metrolist.shared.utils.isDesktop
 import kotlinx.datetime.DateTimeUnit
-import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.minus
 import kotlinx.datetime.plus
@@ -98,34 +92,18 @@ internal fun ActivityHeatmap(
     val formatter = rememberStatisticsFormatter()
     val today = dateRange?.end ?: Clock.System.todayIn(TimeZone.currentSystemDefault())
     val firstDate =
-        remember(today, dailyStats, period, dateRange) {
-            dateRange?.start
-                ?: if (period == StatisticsPeriod.ALL) {
-                    dailyStats.entries
-                        .asSequence()
-                        .filter { it.value > 0 }
-                        .mapNotNull { runCatching { LocalDate.parse(it.key) }.getOrNull() }
-                        .filter { it <= today }
-                        .minOrNull()
-                } else {
-                    Instant.fromEpochMilliseconds(period.epochRange().first).toLocalDateTime(TimeZone.currentSystemDefault()).date
-                }
+        dateRange?.start ?: period.takeUnless { it == StatisticsPeriod.ALL }?.let {
+            Instant.fromEpochMilliseconds(it.epochRange().first).toLocalDateTime(TimeZone.currentSystemDefault()).date
         }
     val weeks =
-        remember(today, dailyStats, firstDate, period, dateRange) {
-            listeningActivityWeeks(
-                today = today,
-                counts = dailyStats,
-                firstDate = firstDate,
-                showFullRange = dateRange != null || period == StatisticsPeriod.ALL,
-            )
+        remember(today, dailyStats, firstDate, dateRange) {
+            listeningActivityWeeks(today, dailyStats, firstDate, showFullRange = dateRange != null)
         }
     val days = remember(weeks) { weeks.flatten().filterNotNull() }
     val buckets = remember(days) { listeningCountBuckets(days.maxOf { it.count }) }
-    var selectedDate by remember(today, dailyStats, firstDate, period, dateRange) { mutableStateOf(today) }
-    val selectedDay = days.firstOrNull { it.date == selectedDate } ?: days.last()
-    val listState = rememberLazyListState()
-    val viewportSize by remember(listState) { derivedStateOf { listState.layoutInfo.viewportSize } }
+    var selectedDate by remember(today, dailyStats, firstDate) { mutableStateOf(today) }
+    val selectedDay = days.first { it.date == selectedDate }
+    val scroll = rememberScrollState()
     val labelHeight =
         with(LocalDensity.current) {
             MaterialTheme.typography.labelMedium.lineHeight
@@ -141,43 +119,25 @@ internal fun ActivityHeatmap(
         with(LocalDensity.current) {
             weekdayLabels.maxOf { textMeasurer.measure(it, labelStyle).size.width }.toDp()
         }
-    val monthLabelsByWeek =
+    val monthLabels =
         remember(weeks) {
-            buildMap {
-                weeks.forEachIndexed { index, week ->
-                    val day =
-                        week.filterNotNull().firstOrNull { it.date.day == 1 }
-                            ?: week.filterNotNull().firstOrNull()?.takeIf { index == 0 }
-                    if (day != null) put(index, day.date)
-                }
+            weeks.mapIndexedNotNull { index, week ->
+                val day =
+                    week.filterNotNull().firstOrNull { it.date.day == 1 }
+                        ?: week.filterNotNull().firstOrNull()?.takeIf { index == 0 }
+                day?.let { index to it.date }
             }
         }
-    LaunchedEffect(weeks.size, viewportSize) {
-        if (weeks.isNotEmpty()) {
-            listState.scrollToItem(weeks.lastIndex)
-        }
-    }
+    LaunchedEffect(scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ChartDetail(formatter.date(selectedDate), selectedDay.count, formatter)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val density = LocalDensity.current
-            val availableGridWidthPx = with(density) { (maxWidth - weekdayWidth - 8.dp).coerceAtLeast(0.dp).toPx() }
-            val fittedCellSize = with(density) { (availableGridWidthPx / weeks.size.coerceAtLeast(1)).toInt().toDp() }
-            val cellSizePx =
-                with(density) {
-                    fittedCellSize.coerceIn(minimumCellSize, minimumCellSize.coerceAtLeast(32.dp)).roundToPx()
-                }.coerceAtLeast(1)
-            val cellSize = with(density) { cellSizePx.toDp() }
-            val fitsInViewport = weeks.size.toLong() * cellSizePx.toLong() <= availableGridWidthPx.toLong()
-            val rowWidth =
-                if (fitsInViewport) {
-                    (with(density) { (cellSizePx * weeks.size).toDp() } + weekdayWidth + 8.dp).coerceAtMost(maxWidth)
-                } else {
-                    maxWidth
-                }
+            // Round down once so individually rounded cells never overflow a fitted grid.
+            val fittedCellSize = with(LocalDensity.current) { ((maxWidth - weekdayWidth - 8.dp).toPx() / weeks.size).toInt().toDp() }
+            val cellSize = fittedCellSize.coerceIn(minimumCellSize, minimumCellSize.coerceAtLeast(32.dp))
             Row(
-                Modifier.width(rowWidth).align(Alignment.Center),
+                Modifier.width((cellSize * weeks.size + weekdayWidth + 8.dp).coerceAtMost(maxWidth)).align(Alignment.Center),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column {
@@ -192,44 +152,27 @@ internal fun ActivityHeatmap(
                         }
                     }
                 }
-                LazyRow(
-                    state = listState,
-                    modifier = Modifier.weight(1f).carouselScroll(listState),
-                ) {
-                    items(
-                        count = weeks.size,
-                        key = { weekIndex -> weeks[weekIndex].firstNotNullOfOrNull { it?.date?.toString() } ?: weekIndex },
-                    ) { weekIndex ->
-                        val week = weeks[weekIndex]
-                        Column(Modifier.width(cellSize)) {
+                Column(Modifier.weight(1f).carouselScroll(scroll).horizontalScroll(scroll)) {
+                    Row {
+                        monthLabels.forEachIndexed { index, (weekIndex, date) ->
+                            val span = (monthLabels.getOrNull(index + 1)?.first ?: weeks.size) - weekIndex
                             Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(monthHeaderHeight)
-                                    .padding(start = 4.dp),
+                                Modifier.width(cellSize * span).height(monthHeaderHeight).padding(start = 4.dp),
                                 contentAlignment = Alignment.CenterStart,
                             ) {
-                                monthLabelsByWeek[weekIndex]?.let { date ->
-                                    Text(
-                                        text = formatter.month(date),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true),
-                                    )
-                                }
+                                Text(formatter.month(date), style = MaterialTheme.typography.labelMedium)
                             }
-                            week.forEach { day ->
-                                if (day == null) {
-                                    Spacer(Modifier.size(cellSize))
-                                } else {
-                                    HeatmapCell(
-                                        day,
-                                        cellSize,
-                                        day.date == selectedDate,
-                                        buckets,
-                                        formatter,
-                                    ) { selectedDate = day.date }
+                        }
+                    }
+                    Row {
+                        weeks.forEach { week ->
+                            Column {
+                                week.forEach { day ->
+                                    if (day == null) {
+                                        Spacer(Modifier.size(cellSize))
+                                    } else {
+                                        HeatmapCell(day, cellSize, day.date == selectedDate, buckets, formatter) { selectedDate = day.date }
+                                    }
                                 }
                             }
                         }
@@ -237,7 +180,7 @@ internal fun ActivityHeatmap(
                 }
             }
         }
-        ChartScrollIndicator(listState, weeks.size)
+        ChartScrollIndicator(scroll)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(stringResource(Res.string.statistics_chart_less), style = MaterialTheme.typography.labelMedium)
@@ -533,35 +476,6 @@ private fun Modifier.chartSelection(
             contentDescription = description
             selected = isSelected
         }
-}
-
-@Composable
-private fun ChartScrollIndicator(
-    state: LazyListState,
-    totalItems: Int,
-) {
-    val layoutInfo = state.layoutInfo
-    val visibleItems = layoutInfo.visibleItemsInfo
-    if (totalItems <= 0 || visibleItems.isEmpty()) return
-    val itemSize = visibleItems.first().size
-    if (itemSize <= 0) return
-    val viewportSize = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).coerceAtLeast(1)
-    val totalContentSize = totalItems.toLong() * itemSize.toLong()
-    val maxScroll = (totalContentSize - viewportSize).coerceAtLeast(0L)
-    if (maxScroll == 0L) return
-    val scrollOffset =
-        (state.firstVisibleItemIndex.toLong() * itemSize.toLong() + state.firstVisibleItemScrollOffset.toLong())
-            .coerceIn(0L, maxScroll)
-    val track = MaterialTheme.colorScheme.surfaceContainerHighest
-    val thumb = MaterialTheme.colorScheme.outline
-    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    Canvas(Modifier.fillMaxWidth().height(4.dp)) {
-        val thumbWidth = (size.width * viewportSize.toFloat() / totalContentSize.toFloat()).coerceIn(size.height, size.width)
-        val progress = (scrollOffset.toDouble() / maxScroll.toDouble()).toFloat().coerceIn(0f, 1f)
-        val x = (size.width - thumbWidth) * if (isRtl) 1f - progress else progress
-        drawRoundRect(track, cornerRadius = CornerRadius(size.height / 2))
-        drawRoundRect(thumb, topLeft = Offset(x, 0f), size = Size(thumbWidth, size.height), cornerRadius = CornerRadius(size.height / 2))
-    }
 }
 
 @Composable

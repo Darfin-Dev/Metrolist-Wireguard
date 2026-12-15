@@ -12,7 +12,6 @@ import android.os.Message
 import android.os.Messenger
 import com.metrolist.innertubex.extraction.PoTokenResult
 import com.metrolist.innertubex.extraction.potoken.PoTokenException
-import com.metrolist.shared.youtube.logging.YtLogger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
@@ -44,13 +43,11 @@ internal class RemotePoTokenMinter(
     ): MintedPoToken {
         handler.removeCallbacks(idleUnbind)
         var succeeded = false
-        var stage = "binding"
         try {
             val minted =
                 withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
                     val active = connect()
                     val service = active.ready.await()
-                    stage = "mint-reply"
                     val response = CompletableDeferred<Bundle>()
                     pending = response
                     service.send(
@@ -65,10 +62,6 @@ internal class RemotePoTokenMinter(
                         },
                     )
                     val data = response.await()
-                    data.getString(PoTokenIpc.FAILURE_STAGE)?.let { failureStage ->
-                        YtLogger.w("RemotePoTokenMinter", "PoToken service mint failed stage=$failureStage")
-                        throw PoTokenException("PoToken service mint failed")
-                    }
                     MintedPoToken(
                         result =
                             PoTokenResult(
@@ -78,10 +71,7 @@ internal class RemotePoTokenMinter(
                             ),
                         expiresAtMs = data.getLong(PoTokenIpc.EXPIRES_AT),
                     )
-                } ?: run {
-                    YtLogger.w("RemotePoTokenMinter", "PoToken service timed out stage=$stage")
-                    throw PoTokenException("PoToken service timed out")
-                }
+                } ?: throw PoTokenException("PoToken service timed out")
             handler.postDelayed(idleUnbind, minOf(IDLE_TIMEOUT_MS, (minted.expiresAtMs - System.currentTimeMillis()).coerceAtLeast(0)))
             succeeded = true
             return minted
@@ -121,7 +111,7 @@ internal class RemotePoTokenMinter(
         val error = PoTokenException("PoToken service disconnected")
         pending?.completeExceptionally(error)
         old?.ready?.completeExceptionally(error)
-        old?.binder?.let { val _ = runCatching { it.unlinkToDeath(old, 0) } }
+        old?.binder?.let { runCatching { it.unlinkToDeath(old, 0) } }
         if (old?.bound == true) {
             old.bound = false
             try {

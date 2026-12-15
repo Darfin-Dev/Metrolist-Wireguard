@@ -57,7 +57,6 @@ enum class SliderStyle {
 
     // Last, since portable settings store the ordinal.
     DEFAULT_BUFFERED,
-    METRO,
     ;
 
     // Draws the stock Material 3 slider; DEFAULT_BUFFERED also shades the buffered part on it.
@@ -106,8 +105,6 @@ enum class LibraryFilterType(
     ARTISTS(5),
     ALBUMS(6),
     PODCASTS(7),
-    DOWNLOADED(8),
-    LIKED(9),
     ;
 
     companion object {
@@ -127,9 +124,6 @@ enum class LibraryContentSort {
     LENGTH,
     PLAYTIME,
     DOWNLOADED,
-    MOST_PLAYED,
-    LAST_USED,
-    RECENTLY_PLAYED,
 }
 
 enum class FontOption {

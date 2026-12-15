@@ -158,10 +158,9 @@ class IosBackupRestoreManagerTest {
                 }
                 val database = getIosDatabaseBuilder(target.toString()).build()
                 try {
-                    val _ =
-                        IosBackupRestoreManager(target.toString(), Settings(MapSettings()))
-                            .importForeignBackup(archive.toString(), database)
-                            .getOrThrow()
+                    IosBackupRestoreManager(target.toString(), Settings(MapSettings()))
+                        .importForeignBackup(archive.toString(), database)
+                        .getOrThrow()
                     assertTrue(database.dao().getSongById("abcdefghijk") != null)
                     assertTrue(database.dao().findPlaylistByName("Companion only") != null)
                     assertEquals("Star & Artist", database.dao().getArtistById("UCstarred")?.name)

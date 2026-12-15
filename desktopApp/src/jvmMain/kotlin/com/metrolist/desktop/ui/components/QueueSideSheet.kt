@@ -36,7 +36,6 @@ import com.metrolist.shared.generated.resources.removed_from_queue
 import com.metrolist.shared.generated.resources.undo
 import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.model.SongItem
-import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.previewAspectRatio
 import com.metrolist.shared.playback.QueueRemoval
 import com.metrolist.shared.settings.Settings
@@ -124,7 +123,6 @@ internal fun DesktopQueueContent(
         entryKey = entryKey,
         uniqueKey = if (isSuggested) "rec_$entryKey" else entryKey.toString(),
         thumbnailAspectRatio = previewAspectRatio,
-        checkAiLabel = !isLocal && !isUploaded && !isPodcast && !isUnavailable,
     )
 
     val queueSongs = remember(queueState.entries, metadataRevision) { queueState.entries.map { SongMetadataState.apply(it.song) } }
@@ -185,7 +183,7 @@ internal fun DesktopQueueContent(
     ) {
         Box(Modifier.fillMaxSize()) {
             QueueScreen(
-                queueState =
+                state =
                     QueueScreenState(
                         playlist =
                             PlaylistInfo(
@@ -264,7 +262,7 @@ internal fun DesktopQueueContent(
                         }
 
                         QueueEvent.SelectAll -> {
-                            selectedEntryKeys = tracks.filterNot { it.hiddenByAiLabel }.mapTo(mutableSetOf()) { it.entryKey }
+                            selectedEntryKeys = queueState.entries.mapTo(mutableSetOf()) { it.key }
                         }
 
                         QueueEvent.AddSelectedToPlaylist -> {

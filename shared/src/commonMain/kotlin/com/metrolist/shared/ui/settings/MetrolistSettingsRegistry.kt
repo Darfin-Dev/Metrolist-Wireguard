@@ -103,11 +103,8 @@ fun rememberMetrolistSettingsRegistry(
 
                     SettingsPageId.ANDROID_AUTO -> {
                         listOf(
-                            Res.string.android_auto_templates,
                             Res.string.android_auto_pinned_playlists,
                             Res.string.android_auto_pinned_playlist_mode,
-                            Res.string.android_auto_song_playback_mode,
-                            Res.string.android_auto_voice_search_name_conflict,
                             Res.string.android_auto_quick_add_playlist,
                         )
                     }
@@ -197,6 +194,13 @@ fun rememberMetrolistSettingsRegistry(
         SettingsTone.ORANGE,
     )
     customPage(
+        SettingsPageId.WIREGUARD,
+        "VPN",
+        "WireGuard VPN connection and configuration",
+        MetrolistIcons.Outlined.Settings,
+        SettingsTone.BLUE,
+    )
+    customPage(
         SettingsPageId.STORAGE,
         stringResource(Res.string.storage),
         host.storageSummary,
@@ -264,6 +268,7 @@ fun rememberMetrolistSettingsRegistry(
         SettingsPageId.LYRICS,
     )
     builder.rootGroup(stringResource(Res.string.settings_privacy_security), SettingsPageId.PRIVACY)
+    if (SettingsPlatform.ANDROID == host.platform) builder.rootGroup("Network", SettingsPageId.WIREGUARD)
     builder.rootGroup(
         stringResource(Res.string.settings_storage_data),
         *listOf(SettingsPageId.STORAGE, SettingsPageId.BACKUP_RESTORE)

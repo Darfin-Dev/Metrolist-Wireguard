@@ -56,7 +56,7 @@ internal fun TvNavigationFocus(
             initialFocusRequested = true
             if (!focused) {
                 withFrameNanos { }
-                val _ = fallback()
+                fallback()
             }
         }
     }

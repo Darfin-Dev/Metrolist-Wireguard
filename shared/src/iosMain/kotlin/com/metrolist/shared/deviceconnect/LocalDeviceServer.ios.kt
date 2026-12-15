@@ -87,7 +87,6 @@ actual class LocalDeviceServer {
         val currentGeneration = synchronized(lock) { ++generation }
         val queue = dispatch_queue_create("com.metrolist.deviceconnect.server", null)
         val readySignal = dispatch_semaphore_create(0L)
-        var boundPort = 0
         val scope =
             CoroutineScope(
                 SupervisorJob() +
@@ -109,9 +108,6 @@ actual class LocalDeviceServer {
 
         nw_listener_set_queue(createdListener, queue)
         nw_listener_set_state_changed_handler(createdListener) { state, _ ->
-            if (state == nw_listener_state_ready) {
-                synchronized(lock) { boundPort = nw_listener_get_port(createdListener).toInt() }
-            }
             if (state == nw_listener_state_ready || state == nw_listener_state_failed) {
                 dispatch_semaphore_signal(readySignal)
             }
@@ -140,7 +136,7 @@ actual class LocalDeviceServer {
 
         nw_listener_start(createdListener)
         val ready = dispatch_semaphore_wait(readySignal, dispatch_time(DISPATCH_TIME_NOW, 5_000_000_000L)) == 0L
-        val actualPort = synchronized(lock) { if (ready) boundPort else 0 }
+        val actualPort = if (ready) nw_listener_get_port(createdListener).toInt() else 0
         synchronized(lock) {
             if (actualPort != 0 && generation == currentGeneration) {
                 listener = createdListener

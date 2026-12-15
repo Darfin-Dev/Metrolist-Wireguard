@@ -56,9 +56,6 @@ data class DcPlaybackCommand(
     val advanceCurrentToSuccessor: Boolean = false,
     val successorIndex: Int? = null,
     val recommendationsLocked: Boolean = false,
-    val preventDuplicates: Boolean = false,
-    val songsOnly: Boolean = false,
-    val promoteSuggestion: Boolean = false,
 )
 
 @Serializable
@@ -86,8 +83,6 @@ data class DcLocalPlaybackState(
     val volume: Float = 1f,
     val explicitRadioQueue: Boolean = false,
     val recommendationsLocked: Boolean = false,
-    val canExtendQueue: Boolean = false,
-    val playbackError: DcSyncError? = null,
 )
 
 /** The target device's playback at one instant; [playback] position is valid at [anchorTimeMs] on the target's clock. */
@@ -122,13 +117,9 @@ data class DcSyncState(
 )
 
 interface DeviceConnectPlaybackPort {
-    fun onRemoteSelection() = Unit
-
     fun onExplicitRadioRequest() = Unit
 
     val canStartDefaultPlayback: Boolean get() = true
-
-    val canExtendFiniteQueue: Boolean get() = false
 
     suspend fun snapshot(): DcLocalPlaybackState
 
@@ -153,11 +144,7 @@ interface DeviceConnectPlaybackPort {
 
     suspend fun setAudioOutputEnabled(enabled: Boolean)
 
-    /** Call [acceptCandidate] before consuming suggestions or changing the queue, then recheck [shouldCommit]. */
-    suspend fun extendQueue(
-        shouldCommit: () -> Boolean,
-        acceptCandidate: (DcLocalPlaybackState) -> Boolean,
-    ): DcLocalPlaybackState? = null
+    suspend fun extendQueue(shouldCommit: () -> Boolean): DcLocalPlaybackState? = null
 
     suspend fun acknowledge(snapshot: DcPlaybackSnapshot) = Unit
 
@@ -206,7 +193,4 @@ data class DcSyncMessage(
     val pause: Boolean = false,
     val error: DcSyncError? = null,
     val queueStateId: String = "",
-    val canExtendQueue: Boolean = false,
-    val playbackError: DcSyncError? = null,
-    val selectionRevision: Long = 0L,
 )

@@ -1,7 +1,6 @@
 package com.metrolist.android.playback
 
 import android.os.SystemClock
-import androidx.media3.common.Player
 import com.metrolist.android.deviceconnect.AndroidDeviceConnect
 import com.metrolist.android.deviceconnect.canUseDeviceConnectTrack
 import com.metrolist.android.deviceconnect.requiresDeviceConnectTrackReload
@@ -21,7 +20,6 @@ import com.metrolist.shared.playback.PlaybackSeekSource
 import com.metrolist.shared.scrobble.ScrobbleManager
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.utils.Logger
-import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,10 +75,6 @@ internal class AndroidDeviceConnectPlayback(
             @Volatile private var pendingExplicitRadioRequest = false
             private var explicitRadioBootstrapPending = false
 
-            override fun onRemoteSelection() {
-                PlaybackSelections.select()
-            }
-
             override fun onExplicitRadioRequest() {
                 pendingExplicitRadioRequest = true
             }
@@ -110,10 +104,6 @@ internal class AndroidDeviceConnectPlayback(
                         finite = queue.isFiniteQueue,
                         explicitRadioQueue = queue.explicitRadioQueue,
                         recommendationsLocked = queue.recommendationsLocked,
-                        canExtendQueue =
-                            !queue.isFiniteQueue && !queue.recommendationsLocked && Settings.shared.autoLoadMore &&
-                                repeatMode.value == Player.REPEAT_MODE_OFF && PlaybackNetworkStateStore.current.connected &&
-                                player.currentSong.value != null,
                         scrobbleSession = scrobbleManager.session(),
                     )
                 }
@@ -247,20 +237,14 @@ internal class AndroidDeviceConnectPlayback(
                     }
                 }
 
-            override suspend fun extendQueue(
-                shouldCommit: () -> Boolean,
-                acceptCandidate: (DcLocalPlaybackState) -> Boolean,
-            ): DcLocalPlaybackState? =
+            override suspend fun extendQueue(shouldCommit: () -> Boolean): DcLocalPlaybackState? =
                 withContext(Dispatchers.Main.immediate) {
                     if (playbackReleased || !shouldCommit() || queue.isFiniteQueue ||
                         AndroidDeviceConnect.manager.remote.isFollowing
                     ) {
                         return@withContext null
                     }
-                    queue.extendRadioQueue(
-                        shouldCommit = { !playbackReleased && shouldCommit() },
-                        acceptCandidate = { candidate -> acceptCandidate(snapshot().copy(queue = candidate)) },
-                    )
+                    queue.extendRadioQueue { !playbackReleased && shouldCommit() }
                     if (!playbackReleased && shouldCommit()) snapshot() else null
                 }
 

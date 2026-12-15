@@ -18,12 +18,14 @@ internal fun resolvePlayerContentState(
     isContentVisible: Boolean,
     isSettledExpanded: Boolean,
     isScreenVisible: Boolean,
+    isInPipMode: Boolean,
 ): PlayerContentState {
-    val settled = isContentVisible && isSettledExpanded
-    return PlayerContentState(isContentVisible, settled, settled && isScreenVisible, isContentVisible && isScreenVisible)
+    val visible = isContentVisible && !isInPipMode
+    val settled = visible && isSettledExpanded
+    return PlayerContentState(visible, settled, settled && isScreenVisible, visible && isScreenVisible)
 }
 
-val LocalPlayerPositionActive = compositionLocalOf { true }
+internal val LocalPlayerPositionActive = compositionLocalOf { true }
 internal val LocalPlayerContentActive = compositionLocalOf { true }
 internal val LocalPlayerBackgroundAnimating = compositionLocalOf { true }
 

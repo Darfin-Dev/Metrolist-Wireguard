@@ -48,5 +48,5 @@ private fun DocumentBuilderFactory.setFeatureIfSupported(
     name: String,
     value: Boolean,
 ) {
-    val _ = runCatching { setFeature(name, value) }
+    runCatching { setFeature(name, value) }
 }

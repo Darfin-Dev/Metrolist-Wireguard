@@ -60,7 +60,6 @@ import com.metrolist.shared.ui.components.AddSongSources
 import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
 import com.metrolist.shared.ui.components.PopupContent
-import com.metrolist.shared.ui.components.isHiddenByAiLabel
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.theme.ComponentShapes
 import com.metrolist.shared.ui.theme.MdSpacing
@@ -218,7 +217,6 @@ private fun AddSongResultRow(
     isDuplicate: Boolean,
     onClick: () -> Unit,
 ) {
-    if (song.isHiddenByAiLabel()) return
     Surface(
         onClick = onClick,
         color =

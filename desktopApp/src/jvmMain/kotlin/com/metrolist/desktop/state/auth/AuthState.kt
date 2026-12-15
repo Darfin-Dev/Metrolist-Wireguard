@@ -73,6 +73,7 @@ object AuthState {
                 )
             }
         AuthManager().saveCredentials(sanitizedCookie, visitorData, dataSyncId, identity, sanitizedAuthUser)
+        GlobalYouTube.updateSession(sanitizedCookie, visitorData, dataSyncId, sanitizedAuthUser, useLoginForBrowse = true)
         profilePicUrl = identity.thumbnailUrl
         SongLikeState.refreshLikesFromRemoteAsync()
 

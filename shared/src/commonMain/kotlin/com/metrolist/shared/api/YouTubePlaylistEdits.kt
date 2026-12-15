@@ -35,7 +35,7 @@ internal class YouTubePlaylistEdits(
     private val invalidateExpiredSession: (InnerTube.SessionSnapshot) -> Unit,
     private val playlistContainsSong: suspend (String, String) -> Boolean,
     private val onPlaylistNotFound: suspend (String) -> Unit = {},
-    private val playlistMembership: YouTubePlaylistMembership,
+    private val onSongAdded: (InnerTube.SessionSnapshot, String, String) -> Unit = { _, _, _ -> },
 ) {
     private companion object {
         const val PLAYLIST_EDIT_THROTTLE_MS = 500L
@@ -342,7 +342,7 @@ internal class YouTubePlaylistEdits(
                     "Resolve playlist ownership failed with HTTP ${ownershipResponse.status.value}"
                 }
                 val ownershipBody = ownershipResponse.bodyAsTextLimited(FEED_RESPONSE_LIMIT)
-                val _ = repositoryJson.decodeFromString<BrowseResponse>(ownershipBody)
+                repositoryJson.decodeFromString<BrowseResponse>(ownershipBody)
                 val owned =
                     ownershipBody.contains("deletePlaylistEndpoint") ||
                         ownershipBody.contains("musicPlaylistEditHeaderRenderer")
@@ -426,13 +426,12 @@ internal class YouTubePlaylistEdits(
     suspend fun addPlaylistToPlaylist(
         playlistId: String,
         sourcePlaylistId: String,
-        session: InnerTube.SessionSnapshot,
     ): Result<Unit> =
         try {
             val destination = playlistId.removePrefix("VL")
             val source = sourcePlaylistId.removePrefix("VL")
             require(source.isNotBlank() && destination.isNotBlank() && source != destination)
-            runSessionPlaylistEdit(destination, reconcileNotFound = false, session = session) { requestTube, id, _ ->
+            runSessionPlaylistEdit(destination, reconcileNotFound = false) { requestTube, id, _ ->
                 val response = requestTube.addPlaylistToPlaylist(YouTubeClient.WEB_REMIX, id, source)
                 check(response.status.isSuccess()) { "Copy playlist failed with HTTP ${response.status.value}" }
                 check(response.bodyLimited<JsonObject>(SMALL_RESPONSE_LIMIT)["status"]?.jsonPrimitive?.contentOrNull == "STATUS_SUCCEEDED")
@@ -446,25 +445,23 @@ internal class YouTubePlaylistEdits(
 
     suspend fun addToPlaylist(
         playlistId: String,
-        videoIds: List<String>,
+        videoId: String,
         allowDuplicate: Boolean = true,
         session: InnerTube.SessionSnapshot = innerTube.sessionSnapshot(),
     ): Result<Unit> =
         try {
-            require(videoIds.size in 1..100)
             runSessionPlaylistEdit(playlistId, session = session) { requestTube, id, requestSession ->
                 require(innerTube.hasSapCookieAuth(requestSession))
                 currentEditSession(requestSession)
-                val alreadyPresent = !allowDuplicate && playlistContainsSong(playlistId, videoIds.single())
-                val current = currentEditSession(requestSession)
+                val alreadyPresent = !allowDuplicate && playlistContainsSong(playlistId, videoId)
+                currentEditSession(requestSession)
                 if (alreadyPresent) throw PlaylistSongAlreadyPresentException()
-                val before = playlistMembership.snapshot(current, id)
-                val response = requestTube.addToPlaylist(YouTubeClient.WEB_REMIX, id, videoIds)
+                val response = requestTube.addToPlaylist(YouTubeClient.WEB_REMIX, id, videoId)
                 if (response.status.value == 404) throw PlaylistNotFoundException(id)
                 check(response.status.isSuccess()) { "Add song failed with HTTP ${response.status.value}" }
                 val status = response.bodyLimited<JsonObject>(SMALL_RESPONSE_LIMIT)["status"]?.jsonPrimitive?.contentOrNull
                 check(status == "STATUS_SUCCEEDED") { "Add song failed with status ${status ?: "missing"}" }
-                playlistMembership.added(currentEditSession(requestSession), id, videoIds, before)
+                onSongAdded(currentEditSession(requestSession), id, videoId)
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

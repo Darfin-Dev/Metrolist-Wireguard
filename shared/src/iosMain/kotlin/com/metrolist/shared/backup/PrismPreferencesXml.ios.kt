@@ -7,7 +7,6 @@
 
 package com.metrolist.shared.backup
 
-import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.readBytes
@@ -19,7 +18,7 @@ import platform.Foundation.NSXMLParserResolveExternalEntitiesNever
 import platform.Foundation.create
 import platform.darwin.NSObject
 
-@OptIn(BetaInteropApi::class)
+@OptIn(ExperimentalForeignApi::class)
 internal actual fun extractPrismFavoritesXmlText(xml: String): String? {
     val bytes = xml.encodeToByteArray()
     if (bytes.isEmpty()) return null

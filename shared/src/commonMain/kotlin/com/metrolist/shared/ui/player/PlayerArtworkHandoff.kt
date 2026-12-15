@@ -2,14 +2,11 @@ package com.metrolist.shared.ui.player
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import coil3.compose.AsyncImagePainter
+import coil3.request.SuccessResult
 import com.metrolist.shared.ui.utils.toImageBitmap
 import com.metrolist.shared.utils.bucketedArtworkUrl
 import com.metrolist.shared.utils.videoArtworkFallbackUrl
@@ -42,16 +39,12 @@ internal val LocalPlayerArtworkHandoff = compositionLocalOf<PlayerArtworkHandoff
 @Composable
 internal fun ShareMiniPlayerArtwork(
     url: String?,
-    painter: AsyncImagePainter,
+    result: SuccessResult?,
 ) {
     val handoff = LocalPlayerArtworkHandoff.current ?: return
-    if (url == null) return
-    val expectsUrl = remember(handoff, url) { derivedStateOf { handoff.url == url } }.value
-    if (!expectsUrl) return
-    val state by painter.state.collectAsState()
-    val result = (state as? AsyncImagePainter.State.Success)?.result ?: return
-    LaunchedEffect(handoff, url, result) {
-        if (miniPlayerArtworkMatches(url, result.request.data as? String)) {
+    val expectedUrl = handoff.url
+    LaunchedEffect(handoff, url, result, expectedUrl) {
+        if (url != null && url == expectedUrl && result != null && miniPlayerArtworkMatches(url, result.request.data as? String)) {
             val image = result.image
             val artwork = withContext(Dispatchers.IO) { PlayerTrackArtwork(url, image, image.toImageBitmap()) }
             handoff.publish(artwork)

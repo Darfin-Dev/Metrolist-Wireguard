@@ -96,7 +96,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.clearing_search_history
-import com.metrolist.shared.generated.resources.clearing_search_history_progress
 import com.metrolist.shared.generated.resources.explicit
 import com.metrolist.shared.generated.resources.loading
 import com.metrolist.shared.generated.resources.more_options
@@ -142,9 +141,7 @@ import com.metrolist.shared.ui.components.VideoShelf
 import com.metrolist.shared.ui.components.YTListItem
 import com.metrolist.shared.ui.components.focusOutline
 import com.metrolist.shared.ui.components.images.AsyncImage
-import com.metrolist.shared.ui.components.isHiddenByAiLabel
 import com.metrolist.shared.ui.components.squareArtworkSlot
-import com.metrolist.shared.ui.components.visibleRecommendations
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.icons.SongStatusIcons
 import com.metrolist.shared.ui.localizedYouTubeRequestError
@@ -171,7 +168,6 @@ import com.metrolist.shared.ui.utils.forLazyRow
 import com.metrolist.shared.ui.utils.rememberGalleryFlingBehavior
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.utils.formatDuration
-import com.metrolist.shared.utils.isDesktop
 import com.metrolist.shared.utils.monthlyAudienceText
 import com.metrolist.shared.utils.withoutPlaybackCountLabel
 import com.metrolist.shared.viewmodels.SearchPresentation
@@ -288,7 +284,6 @@ fun SearchContent(
                             onSuggestionClick = onHistoryItemClick,
                             onSuggestionInsert = onHistoryItemInsert,
                             onItemClick = onItemClick,
-                            onItemLongClick = onItemLongClick,
                             text = text,
                             bottomContentPadding = contentPadding.calculateBottomPadding(),
                             isWide = isWide,
@@ -300,7 +295,7 @@ fun SearchContent(
                         SearchEmptyState(
                             recentSearchItems = if (Settings.shared.hideRecentSearches) emptyList() else uiState.recentSearchItems,
                             searchHistory = uiState.searchHistory,
-                            searchHistoryRemovalCount = uiState.searchHistoryRemovalCount,
+                            isClearingSearchHistory = uiState.isClearingSearchHistory,
                             onRecentItemClick = onItemClick,
                             onVideoItemClick = onVideoItemClick,
                             onHistoryItemClick = onHistoryItemClick,
@@ -367,7 +362,7 @@ private fun SearchEnterMotion(
 private fun SearchEmptyState(
     recentSearchItems: List<YTItem>,
     searchHistory: List<String>,
-    searchHistoryRemovalCount: Int?,
+    isClearingSearchHistory: Boolean,
     onRecentItemClick: (YTItem) -> Unit,
     onVideoItemClick: (YTItem) -> Unit,
     onHistoryItemClick: (String) -> Unit,
@@ -492,7 +487,7 @@ private fun SearchEmptyState(
             }
         }
 
-        if (searchHistory.isNotEmpty() || searchHistoryRemovalCount != null) {
+        if (searchHistory.isNotEmpty() || isClearingSearchHistory) {
             item {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     Column(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth()) {
@@ -500,14 +495,7 @@ private fun SearchEmptyState(
                             title = text.recentSearches,
                             onClearClick = { confirmClearHistory = true },
                             text = text,
-                            progressLabel =
-                                searchHistoryRemovalCount?.let { count ->
-                                    if (count == 0) {
-                                        stringResource(Res.string.clearing_search_history)
-                                    } else {
-                                        stringResource(Res.string.clearing_search_history_progress, count)
-                                    }
-                                },
+                            clearing = isClearingSearchHistory,
                         )
                         Spacer(Modifier.height(12.dp))
                         Column(
@@ -584,7 +572,7 @@ private fun RecentSectionTitle(
     title: String,
     onClearClick: () -> Unit,
     text: SearchContentText,
-    progressLabel: String? = null,
+    clearing: Boolean = false,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
@@ -597,10 +585,10 @@ private fun RecentSectionTitle(
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.weight(1f),
         )
-        if (progressLabel != null) {
+        if (clearing) {
             ContainedLoadingIndicator(
                 modifier = Modifier.size(48.dp),
-                label = progressLabel,
+                label = stringResource(Res.string.clearing_search_history),
             )
         } else {
             IconButton(onClick = onClearClick, shapes = IconButtonDefaults.shapes()) {
@@ -611,14 +599,6 @@ private fun RecentSectionTitle(
                 )
             }
         }
-    }
-    if (progressLabel != null) {
-        Text(
-            text = progressLabel,
-            modifier = Modifier.padding(horizontal = 16.dp).clearAndSetSemantics {},
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -657,7 +637,6 @@ private fun RecentSearchItemCard(
     onLongClick: () -> Unit,
     isWide: Boolean = false,
 ) {
-    if (item.isHiddenByAiLabel()) return
     val cardSize = if (isWide) 180.dp else 130.dp
     val inset = gridCellInset()
     Column(
@@ -717,7 +696,6 @@ private fun SearchSuggestionsList(
     onSuggestionClick: (String) -> Unit,
     onSuggestionInsert: (String) -> Unit,
     onItemClick: (YTItem) -> Unit,
-    onItemLongClick: (YTItem) -> Unit,
     text: SearchContentText,
     bottomContentPadding: Dp = 0.dp,
     isWide: Boolean = false,
@@ -729,7 +707,7 @@ private fun SearchSuggestionsList(
             .orEmpty()
             .ifEmpty { listOf(query) }
             .take(5)
-    val recommendedItems = suggestions?.visibleRecommendations().orEmpty().take(6)
+    val recommendedItems = suggestions?.recommendedItems.orEmpty().take(6)
 
     val listState = rememberLazyListState()
     DragScrollableColumn(
@@ -799,7 +777,6 @@ private fun SearchSuggestionsList(
                             text = text,
                             shape = searchListItemShape(index, recommendedItems.size),
                             onClick = { onItemClick(item) },
-                            onMenuClick = if (isDesktop && item is SongItem) ({ onItemLongClick(item) }) else null,
                         )
                     }
                 }
@@ -892,9 +869,7 @@ private fun SearchRecommendationRow(
     text: SearchContentText,
     shape: RoundedCornerShape,
     onClick: () -> Unit,
-    onMenuClick: (() -> Unit)?,
 ) {
-    if (item.isHiddenByAiLabel()) return
     val artworkShape =
         when (item) {
             is ArtistItem -> artistArtworkShape(item.id)
@@ -912,7 +887,6 @@ private fun SearchRecommendationRow(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 72.dp)
-                    .onSecondaryClick(onMenuClick)
                     .clickable(onClick = onClick)
                     .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1247,7 +1221,6 @@ private fun TopResultCard(
     isWide: Boolean = false,
     onAlbumPlay: (() -> Unit)? = null,
 ) {
-    if (mainItem.isHiddenByAiLabel()) return
     val podcastActions = if (mainItem is PodcastItem) rememberPodcastSearchActions(mainItem) else null
     val onPlay = podcastActions?.play ?: onAlbumPlay?.takeIf { mainItem is AlbumItem } ?: { onItemClick(mainItem) }
     val onSave =
@@ -1807,7 +1780,6 @@ private fun TopResultItem(
     onArtistClick: ((String) -> Unit)? = null,
     clickableMetadata: Boolean = true,
 ) {
-    if (item.isHiddenByAiLabel()) return
     val isCurrentSong = item is SongItem && item.id == currentSongId
 
     Row(

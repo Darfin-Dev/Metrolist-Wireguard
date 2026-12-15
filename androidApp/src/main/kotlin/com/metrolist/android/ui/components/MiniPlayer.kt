@@ -7,7 +7,6 @@
 
 package com.metrolist.android.ui.components
 
-import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -61,6 +60,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -156,7 +156,6 @@ import com.metrolist.shared.ui.components.isLikedAsState
 import com.metrolist.shared.ui.components.rememberTrackMarquee
 import com.metrolist.shared.ui.components.sliders.collectPlaybackDisplayState
 import com.metrolist.shared.ui.components.sliders.progressAtPixel
-import com.metrolist.shared.ui.components.sliders.progressStepDelayMs
 import com.metrolist.shared.ui.design.expressive.components.ExpressiveMiniPlayer
 import com.metrolist.shared.ui.design.expressive.components.ExpressiveMiniPlayerHeight
 import com.metrolist.shared.ui.haptics.HapticEvent
@@ -170,7 +169,6 @@ import com.metrolist.shared.ui.utils.supportsNativeBlur
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
@@ -186,7 +184,6 @@ private val MiniPlayerProgressDiameter = 48.dp
 @Composable
 fun MiniPlayer(
     useDesktopLayout: Boolean,
-    isVisible: Boolean,
     modifier: Modifier = Modifier,
     onExpand: () -> Unit = {},
     onDpadExpand: () -> Unit = onExpand,
@@ -250,25 +247,24 @@ fun MiniPlayer(
                 if (!progressActive || duration <= 0L) return@produceState
                 if (isProgressAnimating) {
                     var sampledPosition = playerConnection.currentPosition.value
-                    var sampleAtMs = SystemClock.elapsedRealtime()
-                    val stepDelayMs = progressStepDelayMs(duration, progressLengthPx, interpolationSpeed)
+                    var sampleFrameNanos = 0L
                     while (true) {
-                        val nowMs = SystemClock.elapsedRealtime()
-                        val newSample = playerConnection.currentPosition.value
-                        if (newSample != sampledPosition) {
-                            sampledPosition = newSample
-                            sampleAtMs = nowMs
+                        withFrameNanos { frameNanos ->
+                            val newSample = playerConnection.currentPosition.value
+                            if (newSample != sampledPosition || sampleFrameNanos == 0L) {
+                                sampledPosition = newSample
+                                sampleFrameNanos = frameNanos
+                            }
+                            value =
+                                positionProgress(
+                                    interpolatePlaybackPosition(
+                                        sampledPositionMs = sampledPosition,
+                                        elapsedRealtimeMs = (frameNanos - sampleFrameNanos) / 1_000_000L,
+                                        playbackSpeed = interpolationSpeed,
+                                        durationMs = duration,
+                                    ),
+                                )
                         }
-                        value =
-                            positionProgress(
-                                interpolatePlaybackPosition(
-                                    sampledPositionMs = sampledPosition,
-                                    elapsedRealtimeMs = (nowMs - sampleAtMs).coerceAtLeast(0L),
-                                    playbackSpeed = interpolationSpeed,
-                                    durationMs = duration,
-                                ),
-                            )
-                        delay(stepDelayMs)
                     }
                 } else {
                     playerConnection.currentPosition.collect { value = positionProgress(it) }
@@ -521,7 +517,7 @@ fun MiniPlayer(
                     hasVideo = playbackResource?.hasVideo == true,
                     presentationAllowed =
                         Settings.shared.playVideosInMiniPlayer &&
-                            miniPlayerActive && isVisible,
+                            miniPlayerActive,
                 ),
             focusRequester = cardFocusRequester,
         )

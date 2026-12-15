@@ -1,40 +1,21 @@
 package com.metrolist.android.playback
 
-import com.metrolist.shared.playback.MusicQueueState
 import com.metrolist.shared.playback.SleepTimerPlayer
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.transformLatest
 
 internal class MusicSleepTimerPlayer(
     private val player: AndroidPlaybackPlayer,
-    override val queueState: Flow<MusicQueueState>,
     private val pausePlayback: () -> Unit,
     private val hasRemotePlaybackRoute: () -> Boolean = { false },
-    private val isFadeOutEnabled: () -> Boolean,
     private val cancelCrossfade: () -> Unit,
 ) : SleepTimerPlayer {
     override val isAvailable: Boolean
         get() = player.currentSong.value != null || hasRemotePlaybackRoute()
     override val currentPositionMs: Long
-        get() = player.getRealtimePositionMs()
+        get() = player.currentPosition.value
     override val durationMs: Long
         get() = player.duration.value
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    override val playbackProgress =
-        combine(player.currentPosition, player.duration, player.isPlaying) { _, _, playing -> playing }
-            .transformLatest { playing ->
-                emit(currentPositionMs to durationMs)
-                if (playing && isFadeOutEnabled()) {
-                    while (true) {
-                        delay(500L)
-                        emit(currentPositionMs to durationMs)
-                    }
-                }
-            }
+    override val playbackProgress = combine(player.currentPosition, player.duration) { position, duration -> position to duration }
     override var pauseAtEndOfMediaItems: Boolean
         get() = false
         set(value) {}

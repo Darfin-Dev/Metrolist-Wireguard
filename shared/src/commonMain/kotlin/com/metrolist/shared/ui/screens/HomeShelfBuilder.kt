@@ -16,38 +16,6 @@ import com.metrolist.shared.model.isQuickPicksSection
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.viewmodels.HomeViewModel.HomeUiState
 
-internal class HomeShelfTitles(
-    val keepListening: String,
-    val quickPicks: String,
-    val forgottenFavorites: String,
-    val newReleases: String,
-    val charts: String,
-    val albumCharts: String,
-    val editorialPlaylists: String,
-)
-
-// Canonical IDs of every item on a hidden shelf. The renderer and the Speed Dial selection share this so they cannot disagree.
-internal fun speedDialHiddenItemIds(
-    state: HomeUiState,
-    titles: HomeShelfTitles,
-    isVisible: (key: String, title: String, legacyKey: String?) -> Boolean,
-): Set<String> =
-    buildSet {
-        (state.data.orEmpty() + state.sections)
-            .filter { it.hasTitle && !isVisible(it.visibilityKey, it.title, it.legacyVisibilityKey) }
-            .forEach { section -> section.items.mapTo(this, ::canonicalHomeItemId) }
-        listOf(
-            Triple("keep_listening", titles.keepListening, state.keepListening),
-            Triple("quick_picks", titles.quickPicks, state.quickPicks),
-            Triple("forgotten_favorites", titles.forgottenFavorites, state.forgottenFavorites),
-            Triple("new_releases", titles.newReleases, state.newReleases),
-            Triple("trending", titles.charts, state.trending),
-            Triple("album_charts", titles.albumCharts, state.albumCharts),
-            Triple("community_playlists", titles.editorialPlaylists, state.communityPlaylist),
-        ).filterNot { (key, title, _) -> isVisible(key, title, null) }
-            .forEach { (_, _, items) -> items.mapTo(this, ::canonicalHomeItemId) }
-    }
-
 object HomeShelfBuilder {
     private const val MIN_KEEP_LISTENING_ITEMS = 5
 
@@ -63,52 +31,35 @@ object HomeShelfBuilder {
             legacyKey: String? = null,
         ) = includeHidden || Settings.shared.shouldShowHomeSection(key, title, legacyKey)
         val sourceSections = state.data.orEmpty().ifEmpty { state.sections }
-        val sourceSectionItemIds = sourceSections.map { it.items.mapTo(hashSetOf(), ::canonicalHomeItemId) }
 
-        fun sourceRank(section: HomeSection): Int =
-            sourceSections
-                .indexOfFirst {
-                    it.title == section.title && it.browseId == section.browseId && it.params == section.params &&
-                        it.subtitle == section.subtitle
-                }.takeIf { it >= 0 } ?: sourceSections.size
-
-        fun sourceWithRankFor(shelf: HomeShelf): Pair<HomeSection, Int>? {
+        fun sourceFor(shelf: HomeShelf): HomeSection? {
             if (shelf.style == HomeShelfStyle.SPEED_DIAL) return null
+            val itemIds = shelf.items.mapTo(mutableSetOf(), ::canonicalHomeItemId)
             if (shelf.key == "quick_picks") {
-                val itemIds = shelf.items.mapTo(hashSetOf(), ::canonicalHomeItemId)
-                var firstMatch: Int? = null
-                sourceSections.forEachIndexed { index, section ->
-                    if (section.hasTitle &&
-                        (section.isQuickPicksSection() || section.title == shelf.title) &&
-                        sourceSectionItemIds[index].containsAll(itemIds)
-                    ) {
-                        if (section.title == shelf.title) return section to index
-                        if (firstMatch == null) firstMatch = index
+                val candidates =
+                    sourceSections.filter { section ->
+                        section.hasTitle &&
+                            (section.isQuickPicksSection() || section.title == shelf.title) &&
+                            section.items.mapTo(mutableSetOf(), ::canonicalHomeItemId).containsAll(itemIds)
                     }
-                }
-                return firstMatch?.let { sourceSections[it] to it }
+                return candidates.firstOrNull { it.title == shelf.title } ?: candidates.firstOrNull()
             }
             state.sections
                 .singleOrNull { section ->
                     section.hasTitle && section.title == shelf.title && section.browseId == shelf.browseId &&
                         section.params == shelf.params && section.subtitle == shelf.label && section.items.containsAll(shelf.items)
-                }?.let { return it to sourceRank(it) }
-            val itemIds = shelf.items.mapTo(hashSetOf(), ::canonicalHomeItemId)
-            val candidateIndices =
-                sourceSections.indices.filter { index ->
-                    sourceSections[index].hasTitle && sourceSectionItemIds[index].any { it in itemIds }
+                }?.let { return it }
+            val candidates =
+                sourceSections.filter { section ->
+                    section.hasTitle && section.items.any { canonicalHomeItemId(it) in itemIds }
                 }
-            val matchedIndex =
-                candidateIndices.singleOrNull { index ->
-                    val section = sourceSections[index]
-                    shelf.browseId != null && section.browseId == shelf.browseId && (shelf.params == null || section.params == shelf.params)
+            return candidates.singleOrNull {
+                shelf.browseId != null && it.browseId == shelf.browseId && (shelf.params == null || it.params == shelf.params)
+            }
+                ?: candidates.singleOrNull {
+                    it.title == shelf.title && (shelf.label == null || it.subtitle == shelf.label) &&
+                        (shelf.params == null || it.params == shelf.params)
                 }
-                    ?: candidateIndices.singleOrNull { index ->
-                        val section = sourceSections[index]
-                        section.title == shelf.title && (shelf.label == null || section.subtitle == shelf.label) &&
-                            (shelf.params == null || section.params == shelf.params)
-                    }
-            return matchedIndex?.let { sourceSections[it] to it }
         }
         val heardInShortsIds =
             (state.data.orEmpty() + state.sections + state.chipFeeds.flatMap { it.sections })
@@ -124,20 +75,21 @@ object HomeShelfBuilder {
                     if (includeHidden) {
                         emptySet()
                     } else {
-                        speedDialHiddenItemIds(
-                            state = state,
-                            titles =
-                                HomeShelfTitles(
-                                    keepListening = text.keepListening,
-                                    quickPicks = text.quickPicks,
-                                    forgottenFavorites = text.forgottenFavorites,
-                                    newReleases = text.newReleases,
-                                    charts = text.charts,
-                                    albumCharts = text.albumCharts,
-                                    editorialPlaylists = text.editorialPlaylists,
-                                ),
-                            isVisible = { key, title, legacyKey -> isVisible(key, title, legacyKey) },
-                        )
+                        buildSet {
+                            (state.data.orEmpty() + state.sections)
+                                .filter { it.hasTitle && !isVisible(it.visibilityKey, it.title, it.legacyVisibilityKey) }
+                                .forEach { section -> section.items.mapTo(this, ::canonicalHomeItemId) }
+                            listOf(
+                                Triple("keep_listening", text.keepListening, state.keepListening),
+                                Triple("quick_picks", text.quickPicks, state.quickPicks),
+                                Triple("forgotten_favorites", text.forgottenFavorites, state.forgottenFavorites),
+                                Triple("new_releases", text.newReleases, state.newReleases),
+                                Triple("trending", text.charts, state.trending),
+                                Triple("album_charts", text.albumCharts, state.albumCharts),
+                                Triple("community_playlists", text.editorialPlaylists, state.communityPlaylist),
+                            ).filterNot { (key, title, _) -> isVisible(key, title) }
+                                .forEach { (_, _, items) -> items.mapTo(this, ::canonicalHomeItemId) }
+                        }
                     }
                 val uniqueSpeedDial =
                     state.speedDialItems
@@ -464,44 +416,45 @@ object HomeShelfBuilder {
                 }
             }
         }.map { shelf ->
-            val match = sourceWithRankFor(shelf)
-            val source = match?.first
-            val enriched =
-                if (source == null) {
-                    shelf.copy(feedChip = state.selectedChip)
-                } else {
-                    shelf.copy(
-                        feedChip = state.selectedChip,
-                        title = source.title,
-                        rows = source.numItemsPerColumn ?: shelf.rows,
-                        compactRows = source.isResponsiveList,
-                        label = source.subtitle ?: shelf.label,
-                        thumbnail = source.thumbnail ?: shelf.thumbnail,
-                        headerArtistId = source.headerBrowseId?.takeIf { it.startsWith("UC") } ?: shelf.headerArtistId,
-                        headerAction =
-                            if (shelf.headerAction == HomeShelfHeaderAction.NONE && !source.browseId.isNullOrBlank()) {
-                                HomeShelfHeaderAction.BROWSE
-                            } else {
-                                shelf.headerAction
-                            },
-                        browseId = source.browseId ?: shelf.browseId,
-                        params = source.params ?: shelf.params,
-                        continuation = source.continuation,
-                        isPersonal = source.isPersonal,
-                    )
-                }
-            val rank =
-                if (enriched.key == "speed_dial") {
-                    -1
-                } else if (enriched.style == HomeShelfStyle.MOOD_AND_GENRES) {
-                    sourceSections.size + 1
-                } else {
-                    match?.second ?: sourceSections.size
-                }
-            rank to enriched
-        }.sortedBy { it.first }
-            .map { it.second }
-            .filterRenderable(pageWidth)
+            val source = sourceFor(shelf)
+            if (source == null) {
+                shelf.copy(feedChip = state.selectedChip)
+            } else {
+                shelf.copy(
+                    feedChip = state.selectedChip,
+                    title = source.title,
+                    rows = source.numItemsPerColumn ?: shelf.rows,
+                    compactRows = source.isResponsiveList,
+                    label = source.subtitle ?: shelf.label,
+                    thumbnail = source.thumbnail ?: shelf.thumbnail,
+                    headerArtistId = source.headerBrowseId?.takeIf { it.startsWith("UC") } ?: shelf.headerArtistId,
+                    headerAction =
+                        if (shelf.headerAction == HomeShelfHeaderAction.NONE && !source.browseId.isNullOrBlank()) {
+                            HomeShelfHeaderAction.BROWSE
+                        } else {
+                            shelf.headerAction
+                        },
+                    browseId = source.browseId ?: shelf.browseId,
+                    params = source.params ?: shelf.params,
+                    continuation = source.continuation,
+                    isPersonal = source.isPersonal,
+                )
+            }
+        }.sortedBy { shelf ->
+            if (shelf.key == "speed_dial") {
+                -1
+            } else if (shelf.style == HomeShelfStyle.MOOD_AND_GENRES) {
+                sourceSections.size + 1
+            } else {
+                sourceFor(shelf)?.let { source ->
+                    sourceSections
+                        .indexOfFirst {
+                            it.title == source.title && it.browseId == source.browseId && it.params == source.params &&
+                                it.subtitle == source.subtitle
+                        }.takeIf { it >= 0 }
+                } ?: sourceSections.size
+            }
+        }.filterRenderable(pageWidth)
             .filter { isVisible(it.visibilityKey, it.title, it.legacyVisibilityKey) } +
             state.chipFeeds.flatMapIndexed { feedIndex, feed ->
                 feed.sections
@@ -546,7 +499,6 @@ internal fun List<HomeShelf>.filterRenderable(pageWidth: Dp): List<HomeShelf> =
     }
 
 class HomeShelfCache {
-    private var rawState: HomeUiState? = null
     private var state: HomeUiState? = null
     private var text: HomeContentText? = null
     private var visibility: String? = null
@@ -557,10 +509,6 @@ class HomeShelfCache {
         text: HomeContentText,
         pageWidth: Dp,
     ): List<HomeShelf> {
-        val visibility = Settings.shared.homeSectionVisibility
-        if (this.rawState === state && this.text == text && this.visibility == visibility) {
-            return shelves
-        }
         val content =
             state.copy(
                 isLoading = false,
@@ -572,18 +520,17 @@ class HomeShelfCache {
                 loadMoreError = false,
                 error = null,
             )
+        val visibility = Settings.shared.homeSectionVisibility
         if (this.state != content || this.text != text || this.visibility != visibility) {
             shelves = HomeShelfBuilder.build(content, text, pageWidth)
             this.state = content
             this.text = text
             this.visibility = visibility
         }
-        this.rawState = state
         return shelves
     }
 
     fun clear() {
-        rawState = null
         state = null
         text = null
         shelves = emptyList()
@@ -591,11 +538,11 @@ class HomeShelfCache {
 }
 
 // Title instead of params: YouTube rotates params between loads, while shelves sharing a browse ID differ by title.
-internal val HomeSection.visibilityKey: String
+private val HomeSection.visibilityKey: String
     get() = "section:${browseId ?: headerBrowseId ?: title}:$title"
 
 // Key format before #5195, still read so sections hidden under it stay hidden.
-internal val HomeSection.legacyVisibilityKey: String
+private val HomeSection.legacyVisibilityKey: String
     get() = "section:${browseId ?: headerBrowseId ?: title}:${params.orEmpty()}"
 
 private fun HomeSection.toHomeShelf(

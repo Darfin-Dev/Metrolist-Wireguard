@@ -18,11 +18,6 @@ enum class AutomotiveSongPlaybackMode {
     RADIO,
 }
 
-enum class AutomotiveVoiceSearchNameConflict {
-    PREFER_SONG,
-    PREFER_ARTIST,
-}
-
 @Serializable
 enum class AutomotiveAutoPlaylist(
     val id: String,
@@ -51,7 +46,6 @@ data class AutomotivePinnedPlaylist(
 enum class AutomotivePinnedPlaylistPlaybackMode {
     IN_ORDER,
     SHUFFLE,
-    SHOW_TRACKS,
 }
 
 private val automotiveSettingsJson = Json { ignoreUnknownKeys = true }

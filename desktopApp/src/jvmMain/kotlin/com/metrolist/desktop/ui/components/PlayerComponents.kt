@@ -51,7 +51,6 @@ import com.metrolist.shared.generated.resources.refresh_home
 import com.metrolist.shared.generated.resources.search
 import com.metrolist.shared.generated.resources.search_ellipsis
 import com.metrolist.shared.generated.resources.search_music
-import com.metrolist.shared.ui.components.PlayerControlColors
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import org.jetbrains.compose.resources.stringResource
@@ -125,9 +124,7 @@ fun TopBarWithPlayer(
 
                 Spacer(Modifier.weight(1f))
             }
-            PlayerControlColors {
-                StandardBottomPlayer(MaterialTheme.colorScheme, toggleWindowFullscreen)
-            }
+            StandardBottomPlayer(colorScheme, toggleWindowFullscreen)
         }
     }
 }

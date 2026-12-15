@@ -16,14 +16,14 @@ internal fun artworkAddresses(
     val isYouTubeArtworkHost = host.endsWith(".googleusercontent.com") || host.endsWith(".ggpht.com") || host.endsWith(".ytimg.com")
     // VPN DNS can map official CDN hosts to private addresses. HTTPS still verifies their certificates.
     if (addresses.isEmpty() ||
-        (!isYouTubeArtworkHost && addresses.any { !it.isPublicAddress() })
+        (!isYouTubeArtworkHost && addresses.any { !it.isPublicArtworkAddress() })
     ) {
         throw UnknownHostException("Artwork host does not resolve exclusively to public addresses")
     }
     return addresses
 }
 
-internal fun InetAddress.isPublicAddress(): Boolean {
+internal fun InetAddress.isPublicArtworkAddress(): Boolean {
     if (isAnyLocalAddress || isLoopbackAddress || isLinkLocalAddress || isSiteLocalAddress || isMulticastAddress) {
         return false
     }

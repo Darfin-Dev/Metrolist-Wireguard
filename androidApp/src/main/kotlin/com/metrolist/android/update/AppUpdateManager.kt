@@ -593,7 +593,7 @@ object AppUpdateManager {
                 ignoredSessionIds = staleIds
                 activeSessionId = -1
                 staleIds.forEach { staleId ->
-                    val _ = runCatching { installer.abandonSession(staleId) }
+                    runCatching { installer.abandonSession(staleId) }
                 }
                 val params =
                     PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -626,7 +626,7 @@ object AppUpdateManager {
             }.onFailure { error ->
                 activeSessionId = -1
                 if (sessionId >= 0) {
-                    val _ = runCatching { installer.abandonSession(sessionId) }
+                    runCatching { installer.abandonSession(sessionId) }
                 }
                 mutableState.value =
                     if (downloaded.file.isFile) {
@@ -664,7 +664,7 @@ object AppUpdateManager {
     ) {
         if (sessionId < 0) return
         ignoredSessionIds = ignoredSessionIds + sessionId
-        val _ = runCatching { context.packageManager.packageInstaller.abandonSession(sessionId) }
+        runCatching { context.packageManager.packageInstaller.abandonSession(sessionId) }
     }
 
     internal fun onInstallFinished(
@@ -709,9 +709,7 @@ object AppUpdateManager {
         activeSessionId = -1
         context?.let {
             cancelInstallPromptNotification(it)
-            if (sessionId >= 0) {
-                val _ = runCatching { it.packageManager.packageInstaller.abandonSession(sessionId) }
-            }
+            if (sessionId >= 0) runCatching { it.packageManager.packageInstaller.abandonSession(sessionId) }
         }
         val current = mutableState.value as? AppUpdateState.Downloaded ?: return
         stopAutoInstallAfterFailure(current.release)

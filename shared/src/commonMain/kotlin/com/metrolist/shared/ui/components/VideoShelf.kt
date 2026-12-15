@@ -75,9 +75,7 @@ fun VideoShelf(
             val item = items[index]
             val enabled = isItemEnabled(item)
             val playback by rememberItemPlayback(item.id, currentSongId, isPlaying)
-            if (onItemsVisible != null) {
-                LaunchedEffect(item.id, (item as? SongItem)?.duration) { onItemsVisible(listOf(item)) }
-            }
+            LaunchedEffect(item.id, (item as? SongItem)?.duration) { onItemsVisible?.invoke(listOf(item)) }
             YTGridItem(
                 item = item,
                 showDurationBadge = showDurationBadge,

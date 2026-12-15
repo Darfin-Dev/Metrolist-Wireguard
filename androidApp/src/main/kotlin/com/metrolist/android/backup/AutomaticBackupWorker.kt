@@ -45,7 +45,7 @@ class AutomaticBackupWorker(
         if (backupResult.isFailure) return Result.retry()
 
         settings.autoBackupLastSuccessEpochMillis = System.currentTimeMillis()
-        val _ = runCatching { settings.flush() }
+        runCatching { settings.flush() }
         val pruneResult = runCatching { pruneBackups(directory) }
         if (pruneResult.isFailure) {
             WorkManager

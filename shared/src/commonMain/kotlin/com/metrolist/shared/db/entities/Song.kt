@@ -63,21 +63,13 @@ data class Song(
 
     val orderedArtists: List<ArtistEntity>
         get() {
-            if (artistMaps.isEmpty() || artists.size <= 1) return artists
+            if (artistMaps.isEmpty()) return artists
 
             val artistsById = artists.associateBy { it.id }
-            // A YouTube artist's browse and channel IDs can both map to the same credit position.
-            val seenCredits = mutableSetOf<Pair<Int, String>>()
             val sorted =
                 artistMaps
                     .sortedBy { it.position }
-                    .mapNotNull { map ->
-                        val artist = artistsById[map.artistId] ?: return@mapNotNull null
-                        if (!artist.isLocal && artist.id.startsWith("UC") && !seenCredits.add(map.position to artist.name)) {
-                            return@mapNotNull null
-                        }
-                        artist
-                    }
+                    .mapNotNull { map -> artistsById[map.artistId] }
 
             return sorted.ifEmpty { artists }
         }

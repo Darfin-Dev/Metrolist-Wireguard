@@ -76,6 +76,8 @@ import kotlin.time.Duration.Companion.milliseconds
 
 enum class DownloadState { NOT_DOWNLOADED, QUEUED, DOWNLOADING, DOWNLOADED, FAILED }
 
+private fun playlistSongIds(songs: List<SongItem>): List<String> = songs.map(SongItem::id).distinct()
+
 internal fun cancelDownloadJobs(
     songIds: Set<String>,
     jobs: MutableMap<String, Job>,
@@ -84,21 +86,24 @@ internal fun cancelDownloadJobs(
 }
 
 internal fun playlistDownloadState(
-    songIds: Set<String>,
+    songs: List<SongItem>,
     states: Map<String, DownloadState>,
-): DownloadState =
-    when {
+): DownloadState {
+    val songIds = playlistSongIds(songs)
+    return when {
         songIds.isEmpty() -> DownloadState.NOT_DOWNLOADED
         songIds.all { states[it] == DownloadState.DOWNLOADED } -> DownloadState.DOWNLOADED
         songIds.any { states[it] == DownloadState.QUEUED || states[it] == DownloadState.DOWNLOADING } -> DownloadState.DOWNLOADING
         else -> DownloadState.NOT_DOWNLOADED
     }
+}
 
 internal fun playlistDownloadProgress(
-    songIds: Set<String>,
+    songs: List<SongItem>,
     states: Map<String, DownloadState>,
     progress: Map<String, Float>,
 ): Int {
+    val songIds = playlistSongIds(songs)
     if (songIds.isEmpty()) return 0
     return (
         songIds.sumOf { songId ->
@@ -240,7 +245,6 @@ object DownloadManager {
     }
 
     private val metadataStore by lazy { DownloadMetadataStore(downloadMetadataFile) }
-    private var catalogLoaded = false
     private val queueStore by lazy { DownloadQueueStore(File(downloadMetadataFile.parentFile, "download-queue.json")) }
     private var released = false
     private var downloadRequestGeneration = 0L
@@ -288,9 +292,17 @@ object DownloadManager {
     }
 
     init {
-        runCatching { synchronized(metadataLock) { loadMetadata() } }.onFailure {
-            AppLogger.error("DownloadManager", "Download catalog is unavailable; metadata changes are blocked until it can be read", it)
-        }
+        val loaded =
+            runCatching { synchronized(metadataLock) { metadataStore.load() } }.getOrElse {
+                AppLogger.error("DownloadManager", "Download catalog is unavailable; metadata changes are blocked until it can be read", it)
+                emptyList()
+            }
+        _downloadedFiles.value = loaded.filter { isValidSongId(it.songId) }
+        _downloadStates.value =
+            loaded
+                .filter { entry ->
+                    isValidSongId(entry.songId) && availableDownloadAudio(entry) != null
+                }.associate { it.songId to DownloadState.DOWNLOADED }
         val restoredQueue =
             runCatching { queueStore.load().also { requests -> persistedDownloadIds = requests.mapTo(mutableSetOf()) { it.song.id } } }
                 .getOrElse {
@@ -316,9 +328,11 @@ object DownloadManager {
                 }
             }
             database?.let {
+                restoreDownloadedSongs(it, loaded.filter { entry -> isDownloaded(entry.songId) })
                 DownloadedPlaylists.observe(scope, it, ::downloadMissing)
                 DownloadedPlaylists.sync(it, ::downloadMissing)
             }
+            lyricsEnricher.restore(_downloadedFiles.value.filter { isDownloaded(it.songId) }.map { it.toSongItem() })
         }
     }
 
@@ -673,31 +687,6 @@ object DownloadManager {
         if (progress == null) it - songId else it + (songId to progress.coerceIn(0f, 1f))
     }
 
-    private fun loadMetadata() {
-        if (catalogLoaded) return
-        val files = metadataStore.load().filter { isValidSongId(it.songId) }
-        val available = files.filter { availableDownloadAudio(it) != null }
-        val completed = available.associate { it.songId to DownloadState.DOWNLOADED }
-        _downloadedFiles.value = files
-        _downloadStates.update { it + completed }
-        catalogLoaded = true
-
-        // After a startup read failure, the queue can include songs that already have audio.
-        if (pendingSongs.keys.removeAll(completed.keys)) {
-            _downloadTitles.update { it - completed.keys }
-            runCatching { savePendingSongs() }.onFailure {
-                AppLogger.error("DownloadManager", "Could not remove recovered downloads from queue", it)
-            }
-        }
-        if (completed.isNotEmpty()) {
-            scope.launch {
-                val downloaded = synchronized(metadataLock) { available.filter { isDownloaded(it.songId) } }
-                database?.let { restoreDownloadedSongs(it, downloaded) }
-                lyricsEnricher.restore(downloaded.map { it.toSongItem() })
-            }
-        }
-    }
-
     private fun mutateMetadata(block: (MutableList<DownloadedFile>) -> Unit) =
         synchronized(metadataLock) {
             _downloadedFiles.value = metadataStore.mutate(block).filter { isValidSongId(it.songId) }
@@ -893,10 +882,7 @@ object DownloadManager {
                 var failed = false
                 var published = false
                 try {
-                    synchronized(metadataLock) {
-                        loadMetadata()
-                        if (isDownloaded(song.id)) return@launch
-                    }
+                    synchronized(metadataLock) { _downloadedFiles.value = metadataStore.load().filter { isValidSongId(it.songId) } }
                     downloadSemaphore.withPermit {
                         updateState(song.id, DownloadState.DOWNLOADING)
                         updateProgress(song.id, 0f)
@@ -991,7 +977,7 @@ object DownloadManager {
                                 }
                                 "audio/mp4"
                             }
-                        val _ = runCatching { Files.deleteIfExists(sourceFile.toPath()) }
+                        runCatching { Files.deleteIfExists(sourceFile.toPath()) }
 
                         database?.let { db -> db.withDatabaseTransaction { db.dao().upsertHistorySong(song) } }
                         val entry =
@@ -1097,7 +1083,7 @@ object DownloadManager {
                     synchronized(metadataLock) {
                         if (activeJobs.remove(song.id, coroutineContext[Job])) {
                             updateProgress(song.id, null)
-                            if (failed && !isDownloaded(song.id)) {
+                            if (failed) {
                                 updateState(song.id, DownloadState.FAILED)
                                 runCatching { savePendingSongs() }.onFailure {
                                     AppLogger.error("DownloadManager", "Could not save failed download for retry", it)
@@ -1182,7 +1168,7 @@ object DownloadManager {
 
     private fun deleteStoredDownloads(ids: Set<String>) {
         synchronized(metadataLock) {
-            loadMetadata()
+            _downloadedFiles.value = metadataStore.load().filter { isValidSongId(it.songId) }
             val savedIds = persistedDownloadIds
             if (savedIds == null || ids.any { it in savedIds }) savePendingSongs(pendingSongs - ids)
             val removalRevision = ++downloadRemovalRevision

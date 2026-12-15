@@ -1,9 +1,5 @@
 package com.metrolist.shared.model
 
-import com.metrolist.shared.state.SongMetadataState
-import com.metrolist.shared.utils.containsNormalized
-import com.metrolist.shared.utils.normalizeForSearch
-
 enum class PlaylistSongSort {
     DATE_ADDED,
     TITLE,
@@ -13,12 +9,6 @@ enum class PlaylistSongSort {
     YEAR,
     ORIGINAL,
     LISTENING_TIME,
-    MOST_PLAYED,
-    LAST_USED,
-    ;
-
-    fun directionOnSelection(current: SortDirection): SortDirection =
-        if (this == MOST_PLAYED || this == LAST_USED) SortDirection.DESCENDING else current
 }
 
 enum class SortDirection {
@@ -38,7 +28,7 @@ fun List<SongItem>.sortedForPlaylist(
     sort: PlaylistSongSort,
     direction: SortDirection,
     dateAddedOrder: SortDirection = SortDirection.ASCENDING,
-    playbackValues: Map<String, Long> = emptyMap(),
+    listeningTimes: Map<String, Long> = emptyMap(),
 ): List<SongItem> {
     if (sort == PlaylistSongSort.ORIGINAL) return this
     if (sort == PlaylistSongSort.DATE_ADDED) {
@@ -60,8 +50,7 @@ fun List<SongItem>.sortedForPlaylist(
         PlaylistSongSort.ALBUM -> sortedForPlaylistBy(direction) { it.album?.name?.lowercase() }
         PlaylistSongSort.DURATION -> sortedForPlaylistBy(direction) { it.duration }
         PlaylistSongSort.YEAR -> sortedForPlaylistBy(direction) { it.year }
-        PlaylistSongSort.LAST_USED -> sortedForPlaylistBy(direction) { playbackValues[it.id] }
-        PlaylistSongSort.MOST_PLAYED, PlaylistSongSort.LISTENING_TIME -> sortedForPlaylistBy(direction) { playbackValues[it.id] }
+        PlaylistSongSort.LISTENING_TIME -> sortedForPlaylistBy(direction) { listeningTimes[it.id] ?: 0L }
         PlaylistSongSort.ORIGINAL, PlaylistSongSort.DATE_ADDED -> this
     }
 }
@@ -80,7 +69,7 @@ fun List<SongItem>.sortedForLikedPlaylist(
     sort: PlaylistSongSort,
     direction: SortDirection,
     recency: List<String> = emptyList(),
-    playbackValues: Map<String, Long> = emptyMap(),
+    listeningTimes: Map<String, Long> = emptyMap(),
 ): List<SongItem> {
     val songs =
         if (sort == PlaylistSongSort.DATE_ADDED && recency.isNotEmpty()) {
@@ -89,7 +78,7 @@ fun List<SongItem>.sortedForLikedPlaylist(
         } else {
             this
         }
-    return songs.sortedForPlaylist(sort, direction, dateAddedOrder = SortDirection.DESCENDING, playbackValues = playbackValues)
+    return songs.sortedForPlaylist(sort, direction, dateAddedOrder = SortDirection.DESCENDING, listeningTimes = listeningTimes)
 }
 
 private fun <T : Comparable<T>> compareNullable(
@@ -105,10 +94,10 @@ private fun <T : Comparable<T>> compareNullable(
     }
 
 fun List<SongItem>.filterForPlaylistSearch(query: String): List<SongItem> {
-    val term = query.trim().normalizeForSearch()
+    val term = query.trim()
     if (term.isEmpty()) return this
     return filter { song ->
-        song.matchesNormalizedSongQuery(term)
+        song.matchesSongQuery(term)
     }
 }
 
@@ -184,15 +173,9 @@ fun YTItem.searchableText(): String =
     }
 
 fun List<YTItem>.filterForLibrarySearch(query: String): List<YTItem> {
-    val term = query.trim().normalizeForSearch()
+    val term = query.trim()
     if (term.isEmpty()) return this
-    return filter { item ->
-        if (item is SongItem) {
-            item.matchesNormalizedSongQuery(term) || SongMetadataState.apply(item).searchableText().containsNormalized(term)
-        } else {
-            item.searchableText().containsNormalized(term)
-        }
-    }
+    return filter { it.searchableText().contains(term, ignoreCase = true) }
 }
 
 fun albumLibraryKey(id: String): String = "album:$id"

@@ -25,6 +25,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -83,20 +84,20 @@ import com.metrolist.shared.model.BuiltinPlaylist
 import com.metrolist.shared.model.CollectionMeta
 import com.metrolist.shared.model.CollectionSort
 import com.metrolist.shared.model.PlaylistItem
+import com.metrolist.shared.model.PlaylistSongSort
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.SortDirection
 import com.metrolist.shared.model.TopPlaylistPeriod
 import com.metrolist.shared.model.YTItem
-import com.metrolist.shared.model.canEdit
 import com.metrolist.shared.model.defaultDirection
 import com.metrolist.shared.model.filterForPlaylistSearch
+import com.metrolist.shared.model.indexOfPlaylistOccurrence
 import com.metrolist.shared.model.isReordering
 import com.metrolist.shared.model.playlistOccurrenceKey
 import com.metrolist.shared.model.presentCollection
 import com.metrolist.shared.model.sortedForLikedPlaylist
 import com.metrolist.shared.model.sortedForPlaylist
 import com.metrolist.shared.model.sortedForTopPlaylist
-import com.metrolist.shared.playback.fromPlaylist
 import com.metrolist.shared.playlist.addSongToStoredPlaylist
 import com.metrolist.shared.playlist.moveSongInLocalPlaylist
 import com.metrolist.shared.playlist.removeSongFromLocalPlaylist
@@ -115,7 +116,6 @@ import com.metrolist.shared.ui.components.AddSongSheetContent
 import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.CollectionFilterBar
 import com.metrolist.shared.ui.components.DownloadPlaylistFilterBar
-import com.metrolist.shared.ui.components.DropdownMenuPopup
 import com.metrolist.shared.ui.components.LibraryItemContainer
 import com.metrolist.shared.ui.components.LoadingScreen
 import com.metrolist.shared.ui.components.ModalBottomSheet
@@ -148,7 +148,6 @@ import com.metrolist.shared.ui.screens.libraryContentText
 import com.metrolist.shared.ui.screens.playlistContentText
 import com.metrolist.shared.ui.screens.playlistOrderControlsText
 import com.metrolist.shared.ui.screens.rememberLibrarySearchScrollState
-import com.metrolist.shared.ui.screens.rememberSongOrder
 import com.metrolist.shared.ui.selection.rememberSelectionState
 import com.metrolist.shared.ui.theme.MdSpacing
 import com.metrolist.shared.viewmodels.LibraryViewModel
@@ -238,14 +237,6 @@ internal fun MobileLibrary(
                 LibraryFilterType.PODCASTS -> {
                     LibraryFilter.PODCASTS
                 }
-
-                LibraryFilterType.DOWNLOADED -> {
-                    LibraryFilter.DOWNLOADED
-                }
-
-                LibraryFilterType.LIKED -> {
-                    LibraryFilter.LIKED
-                }
             },
         )
     }
@@ -293,9 +284,6 @@ internal fun MobileLibrary(
                 text = libraryContentText(),
                 items = uiState.items,
                 albumItems = uiState.albums,
-                downloadedItems = uiState.downloadedSongs,
-                downloadedAlbums = uiState.downloadedAlbums,
-                downloadedAlbumSongIds = uiState.downloadedAlbumSongIds,
                 searchQuery = searchQuery,
                 isSearchOpen = isSearchOpen,
                 onSearchQueryChange = { searchQuery = it },
@@ -325,8 +313,6 @@ internal fun MobileLibrary(
                             LibraryFilter.ARTISTS -> LibraryFilterType.ARTISTS
                             LibraryFilter.ALBUMS -> LibraryFilterType.ALBUMS
                             LibraryFilter.PODCASTS -> LibraryFilterType.PODCASTS
-                            LibraryFilter.DOWNLOADED -> LibraryFilterType.DOWNLOADED
-                            LibraryFilter.LIKED -> LibraryFilterType.LIKED
                         }
                 },
                 onGridViewChange = {
@@ -656,19 +642,19 @@ internal fun MobileSongCollectionScreen(
 
     val songMetadataRevision by SongMetadataState.revision.collectAsState()
     val likedSongRecency by SongLikeState.likedSongRecency.collectAsState()
-    val playbackValues = SongMetadataState.playbackValues(playlistSort.takeIf { isLikedCollection || localPlaylistId != null })
+    val listeningTimes = SongMetadataState.listeningTimes(playlistSort == PlaylistSongSort.LISTENING_TIME)
     val playlistEntries = remember(playlistReorder.entries, blocked) { playlistReorder.entries.filterNot { blocked.isBlocked(it.first) } }
     val baseSongs =
         remember(localPlaylistId, playlistEntries, loadedSongs, blocked) {
             if (localPlaylistId != null) playlistEntries.map { it.first } else loadedSongs.filterNot(blocked::isBlocked)
         }
     val artistAliases = if (isStoredCollection && collectionSort == CollectionSort.ARTIST) ArtistNameAliases.aliases else emptyMap()
-    val sortedSongs =
+    val songs =
         remember(
             baseSongs,
             likedSongRecency,
             songMetadataRevision,
-            playbackValues,
+            listeningTimes,
             isLikedCollection,
             isTopCollection,
             topDirection,
@@ -685,9 +671,7 @@ internal fun MobileSongCollectionScreen(
             cachedCustomOrder,
             artistAliases,
         ) {
-            if (playbackValues == null) {
-                null
-            } else if (isStoredCollection) {
+            if (isStoredCollection) {
                 (
                     downloadFilterState?.apply(
                         baseSongs,
@@ -704,23 +688,20 @@ internal fun MobileSongCollectionScreen(
             } else if (isTopCollection) {
                 baseSongs.sortedForTopPlaylist(topDirection)
             } else if (localPlaylistId != null && !playlistReorderMode) {
-                baseSongs.sortedForPlaylist(playlistSort, playlistSortDirection, playbackValues = playbackValues)
+                baseSongs.sortedForPlaylist(playlistSort, playlistSortDirection, listeningTimes = listeningTimes)
             } else if (isLikedCollection && !playlistReorderMode) {
-                baseSongs.sortedForLikedPlaylist(playlistSort, playlistSortDirection, likedSongRecency, playbackValues)
+                baseSongs.sortedForLikedPlaylist(playlistSort, playlistSortDirection, likedSongRecency, listeningTimes)
             } else {
                 baseSongs
             }
         }
-    val order =
-        rememberSongOrder(playlistSortingKey, baseSongs, sortedSongs, playlistSort, playlistSortDirection, selectionQuery, selection.active)
-    val songs = order.songs
     val errorText = stringResource(Res.string.error)
     val retryText = stringResource(Res.string.retry)
     val builtin = BuiltinPlaylist.fromId(localPlaylistId ?: "auto:$type")
     val resolvedTitle = builtin?.let { stringResource(it.title) } ?: title
 
     when {
-        isLoading || songs == null -> {
+        isLoading -> {
             LoadingScreen(modifier.fillMaxSize())
         }
 
@@ -819,23 +800,6 @@ internal fun MobileSongCollectionScreen(
                 }
             val displayedKeys = remember(displayedRows) { displayedRows.mapTo(mutableSetOf()) { it.second } }
 
-            fun playSongs(
-                shuffle: Boolean,
-                selected: List<SongItem>? = null,
-            ) {
-                order.whenReady { queue ->
-                    val tracks =
-                        when {
-                            selected == null -> queue
-                            queue === songs -> selected
-                            else -> queue.filter(selected.toSet()::contains)
-                        }.fromPlaylist(localPlaylistId)
-                    if (tracks.isNotEmpty()) {
-                        if (shuffle) playbackController.shuffleQueue(tracks) else playbackController.play(tracks.first(), tracks)
-                    }
-                }
-            }
-
             fun openSongMenu(song: SongItem) {
                 val mapping = playlistEntries.firstOrNull { it.first === song }?.second
                 onSongMenu(
@@ -850,24 +814,8 @@ internal fun MobileSongCollectionScreen(
             }
             PlaylistContent(
                 isTrackSelected = { selection.isSelected(key(it)) },
-                trackContainer = { song, isSuggestion, content ->
-                    val mapping = playlistEntries.firstOrNull { it.second.id == song.playlistLocalMappingId }?.second
-                    SongSwipeActions(
-                        song.fromPlaylist(localPlaylistId.takeUnless { isSuggestion }),
-                        onSwipeFeedback,
-                        enabled = !playlistReorderMode && !selection.active,
-                        onRemoveFromPlaylist =
-                            if (!isSuggestion && playlist.canEdit && mapping != null) {
-                                {
-                                    scope.launch {
-                                        removeSongFromLocalPlaylist(database, mapping).onFailure { onSwipeFeedback(errorText) }
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                        content = content,
-                    )
+                trackContainer = { song, _, content ->
+                    SongSwipeActions(song, onSwipeFeedback, enabled = !playlistReorderMode, content = content)
                 },
                 playlist = playlist,
                 songs = displayedSongs,
@@ -876,8 +824,12 @@ internal fun MobileSongCollectionScreen(
                 searchQuery = selectionQuery,
                 onSearchQueryChange = { selectionQuery = it },
                 text = playlistContentText(useTrackCount = localPlaylistId == null && type in setOf("podcasts", "SE")),
-                onPlayAll = { playSongs(shuffle = false) },
-                onShuffle = { playSongs(shuffle = true) },
+                onPlayAll = {
+                    if (songs.isNotEmpty()) playbackController.play(songs.first(), songs)
+                },
+                onShuffle = {
+                    playbackController.shuffleQueue(songs)
+                },
                 onMoreOptions =
                     when {
                         localPlaylistId != null -> {
@@ -888,13 +840,12 @@ internal fun MobileSongCollectionScreen(
                             { onMoreOptions(playlist.copy(id = "auto:$type")) }
                         }
                     },
-                onTrackClick = { _, index ->
+                onTrackClick = { song, index ->
                     if (selection.active) {
                         selection.toggle(displayedRows[index].second)
                     } else {
-                        order.clickTrack(displayedSongs, index, selecting = false) { _, queue, target ->
-                            playbackController.playQueue(queue.fromPlaylist(localPlaylistId), target)
-                        }
+                        val target = songs.indexOfPlaylistOccurrence(song)
+                        if (target >= 0) playbackController.playQueue(songs, target)
                     }
                 },
                 onTrackLongClick = { song ->
@@ -905,13 +856,13 @@ internal fun MobileSongCollectionScreen(
                     SongSelectionControls(
                         selectedCount = selectedSongs.size,
                         selectedSongs = selectedSongs,
-                        onPlay = { playSongs(shuffle = false, selected = selectedSongs) },
-                        onShuffle = { playSongs(shuffle = true, selected = selectedSongs) },
+                        onPlay = { selectedSongs.firstOrNull()?.let { playbackController.play(it, selectedSongs) } },
+                        onShuffle = { playbackController.shuffleQueue(selectedSongs) },
                         allSelected = selection.allSelected(displayedKeys),
                         onDone = selection::exit,
                         onSelectAll = { selection.toggleAll(displayedKeys) },
-                        onPlayNext = { playbackController.playNext(selectedSongs.fromPlaylist(localPlaylistId)) },
-                        onAddToQueue = { playbackController.addToQueue(selectedSongs.fromPlaylist(localPlaylistId)) },
+                        onPlayNext = { playbackController.playNext(selectedSongs) },
+                        onAddToQueue = { playbackController.addToQueue(selectedSongs) },
                         onDownload = { onDownload(selectedSongs) },
                         onAddToPlaylist = { onAddToPlaylist(selectedSongs) },
                         onRemove =
@@ -1050,7 +1001,7 @@ internal fun MobileSongCollectionScreen(
                                 onSortChange = {
                                     Settings.shared.setPlaylistSongSorting(
                                         playlistSortingKey,
-                                        SavedPlaylistSongSorting(it, it.directionOnSelection(playlistSortDirection)),
+                                        SavedPlaylistSongSorting(it, playlistSortDirection),
                                     )
                                 },
                                 onSortDirectionChange = {
@@ -1073,7 +1024,7 @@ internal fun MobileSongCollectionScreen(
                 cover = if (localPlaylistId == null && customCover == null) libraryCover(type) else null,
                 currentSongId = playbackState.currentSongId,
                 currentQueueItemId = playbackState.originalQueueItemId,
-                currentSongOccurrenceKey = if (isLikedCollection) null else playbackState.currentSongOccurrenceKey,
+                currentSongOccurrenceKey = playbackState.currentSongOccurrenceKey,
                 isPlaying = playbackState.isPlaying,
                 contentPadding = PaddingValues(bottom = bottomContentPadding),
                 modifier = modifier.fillMaxSize(),

@@ -30,7 +30,7 @@ object PendingPlaylistAdds {
         scope.launch { PlaybackNetworkStateStore.state.collect { if (it.connected) wake.trySend(Unit) } }
         scope.launch {
             while (true) {
-                val _ = runCatching { sync(database, GlobalYouTubeRepository.instance) }
+                runCatching { sync(database, GlobalYouTubeRepository.instance) }
                 withTimeoutOrNull(5.minutes) { wake.receive() }
             }
         }
@@ -57,7 +57,7 @@ object PendingPlaylistAdds {
                     val error =
                         remoteId?.let {
                             repository
-                                .addToPlaylistLocked(
+                                .addToPlaylist(
                                     it,
                                     row.songId,
                                     allowDuplicate = false,

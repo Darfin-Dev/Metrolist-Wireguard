@@ -33,6 +33,7 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -65,6 +66,8 @@ import com.metrolist.shared.generated.resources.artist
 import com.metrolist.shared.generated.resources.artists
 import com.metrolist.shared.generated.resources.back
 import com.metrolist.shared.generated.resources.cancel
+import com.metrolist.shared.generated.resources.collection_sort_newest
+import com.metrolist.shared.generated.resources.collection_sort_oldest
 import com.metrolist.shared.generated.resources.delete
 import com.metrolist.shared.generated.resources.delete_selected_count
 import com.metrolist.shared.generated.resources.edit
@@ -83,7 +86,6 @@ import com.metrolist.shared.generated.resources.history_no_search_results
 import com.metrolist.shared.generated.resources.history_refresh
 import com.metrolist.shared.generated.resources.history_remote_delete_unavailable
 import com.metrolist.shared.generated.resources.history_remove_item_message
-import com.metrolist.shared.generated.resources.history_sort_date_listened
 import com.metrolist.shared.generated.resources.history_sort_listening_time
 import com.metrolist.shared.generated.resources.last_week
 import com.metrolist.shared.generated.resources.menu
@@ -104,9 +106,7 @@ import com.metrolist.shared.model.SortDirection
 import com.metrolist.shared.model.groupHistory
 import com.metrolist.shared.model.historyEntryTimeText
 import com.metrolist.shared.model.toggleDisplayedHistorySelection
-import com.metrolist.shared.settings.AiSongLabels
 import com.metrolist.shared.ui.components.AlertDialog
-import com.metrolist.shared.ui.components.CollapsingTopAppBar
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
 import com.metrolist.shared.ui.components.HistoryEntryGroupPosition
 import com.metrolist.shared.ui.components.HistoryEntryRow
@@ -116,7 +116,6 @@ import com.metrolist.shared.ui.components.LocalVisualWorkActive
 import com.metrolist.shared.ui.components.PopupContent
 import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.components.RefreshIndicator
-import com.metrolist.shared.ui.components.isHiddenByAiLabel
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.menu.SongSelectionMenuSheet
 import com.metrolist.shared.ui.menu.historySelectionMenuModel
@@ -157,7 +156,7 @@ fun HistoryContent(
     onQueryChange: (String) -> Unit,
     onSortChange: (HistorySortMode) -> Unit,
     onRefresh: () -> Unit,
-    onPlay: (HistoryEntryUi, List<HistoryEntryUi>) -> Unit,
+    onPlay: (HistoryEntryUi) -> Unit,
     onToggleSelection: (String) -> Unit,
     onSelectAll: (Set<String>) -> Unit,
     onUpdate: (HistoryEntryUi, String, String, String?) -> Unit,
@@ -183,14 +182,8 @@ fun HistoryContent(
     var bulkDeletionRequested by remember { mutableStateOf(false) }
     var nowMs by remember { mutableStateOf(currentTimeMillis()) }
     val visibility = LocalVisualWorkActive.current
-    val hidden = AiSongLabels.hiddenIds
-    val visibleEntries =
-        remember(displayedEntries, hidden, selectedIds) {
-            if (hidden.isEmpty()) displayedEntries else displayedEntries.filterNot { it.songId in hidden && it.id !in selectedIds }
-        }
-    val displayedIds = remember(visibleEntries) { visibleEntries.mapTo(mutableSetOf()) { it.id } }
-    val noVisibleHistory = visibleEntries.isEmpty() && onLoadMore == null
-    val showFullScreenState = noVisibleHistory && query.isEmpty()
+    val displayedIds = remember(displayedEntries) { displayedEntries.mapTo(mutableSetOf()) { it.id } }
+    val showFullScreenState = entries.isEmpty() && query.isEmpty()
 
     LaunchedEffect(bulkDeletionRequested, isDeleting, selectedIds, error) {
         if (bulkDeletionRequested && !isDeleting) {
@@ -224,11 +217,11 @@ fun HistoryContent(
     val timeZone = TimeZone.currentSystemDefault()
     val day = Instant.fromEpochMilliseconds(nowMs).toLocalDateTime(timeZone).date
     val grouped =
-        remember(visibleEntries, sortMode, day, timeZone, bucketLabels, formatMonth, LocalLocale.current) {
-            if (sortMode == HistorySortMode.DATE_LISTENED) {
-                groupHistory(visibleEntries, nowMs, bucketLabels, formatMonth, timeZone)
+        remember(displayedEntries, sortMode, day, timeZone, bucketLabels, formatMonth, LocalLocale.current) {
+            if (sortMode == HistorySortMode.NEWEST || sortMode == HistorySortMode.OLDEST) {
+                groupHistory(displayedEntries, nowMs, bucketLabels, formatMonth, timeZone)
             } else {
-                linkedMapOf("" to visibleEntries)
+                linkedMapOf("" to displayedEntries)
             }
         }
 
@@ -261,8 +254,8 @@ fun HistoryContent(
                 moreEnabled = true,
             )
         } else if (onNavigateBack != null) {
-            CollapsingTopAppBar(
-                title = stringResource(Res.string.history),
+            LargeFlexibleTopAppBar(
+                title = { Text(stringResource(Res.string.history), fontWeight = MaterialTheme.typography.titleLargeEmphasized.fontWeight) },
                 navigationIcon = {
                     IconButton(
                         onClick = onNavigateBack,
@@ -340,7 +333,8 @@ fun HistoryContent(
                                                 HistorySortMode.entries.associateWith {
                                                     stringResource(
                                                         when (it) {
-                                                            HistorySortMode.DATE_LISTENED -> Res.string.history_sort_date_listened
+                                                            HistorySortMode.NEWEST -> Res.string.collection_sort_newest
+                                                            HistorySortMode.OLDEST -> Res.string.collection_sort_oldest
                                                             HistorySortMode.TITLE -> Res.string.title
                                                             HistorySortMode.ARTIST -> Res.string.artist
                                                             HistorySortMode.PLAY_TIME -> Res.string.history_sort_listening_time
@@ -356,11 +350,11 @@ fun HistoryContent(
                                     onSortDirectionChange = onSortDirectionChange,
                                     onSortChange = onSortChange,
                                 )
-                                if (isLoading && noVisibleHistory) {
+                                if (isLoading && entries.isEmpty()) {
                                     Box(Modifier.fillMaxWidth().padding(MdSpacing.sm), contentAlignment = Alignment.Center) {
                                         ContainedLoadingIndicator()
                                     }
-                                } else if (noVisibleHistory && error == null) {
+                                } else if (displayedEntries.isEmpty() && error == null) {
                                     Text(
                                         stringResource(Res.string.history_no_search_results),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -381,7 +375,6 @@ fun HistoryContent(
                                     }
                                 }
                                 itemsIndexed(sectionEntries, key = { _, entry -> entry.id }) { index, entry ->
-                                    isHiddenByAiLabel(entry.songId)
                                     val groupPosition =
                                         when {
                                             sectionEntries.size == 1 -> HistoryEntryGroupPosition.SINGLE
@@ -403,7 +396,7 @@ fun HistoryContent(
                                         isSelected = entry.id in selectedIds,
                                         isSelectMode = isSelectMode,
                                         groupPosition = groupPosition,
-                                        onPlay = { onPlay(entry, visibleEntries) },
+                                        onPlay = { onPlay(entry) },
                                         onSongMenu = onSongMenu?.let { { it(entry) } },
                                         onToggleSelection = { onToggleSelection(entry.id) },
                                         onLongClick = {

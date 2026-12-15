@@ -124,8 +124,6 @@ fun PlayerMenuPrimaryActions(
 ) {
     if (actions.isEmpty()) return
 
-    val appColorScheme = LocalPlayerAppColorScheme.current ?: MaterialTheme.colorScheme
-
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -140,8 +138,8 @@ fun PlayerMenuPrimaryActions(
                 }
             Surface(
                 shape = shape,
-                color = appColorScheme.secondaryContainer,
-                contentColor = appColorScheme.onSecondaryContainer,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier =
                     Modifier
                         .weight(1f)

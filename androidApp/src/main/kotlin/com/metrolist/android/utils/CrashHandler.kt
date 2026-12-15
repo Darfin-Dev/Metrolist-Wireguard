@@ -60,7 +60,7 @@ object CrashHandler {
         Thread.setDefaultUncaughtExceptionHandler(
             FatalCrashHandler(fallback) { thread, throwable ->
                 launch(context, record(context, throwable, thread))
-                Thread({ val _ = runCatching { Settings.shared.flush() } }, "CrashSettingsFlush").apply {
+                Thread({ runCatching { Settings.shared.flush() } }, "CrashSettingsFlush").apply {
                     isDaemon = true
                     start()
                     join(500)

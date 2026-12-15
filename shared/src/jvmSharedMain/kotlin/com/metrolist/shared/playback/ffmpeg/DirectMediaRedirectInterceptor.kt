@@ -5,16 +5,12 @@ import okhttp3.Interceptor
 import okhttp3.Response
 import java.io.IOException
 
-internal object DirectMediaRedirectInterceptor : Interceptor by MediaRedirectInterceptor(::isTrustedDirectMediaEndpoint)
-
-internal class MediaRedirectInterceptor(
-    private val accepts: (HttpUrl) -> Boolean,
-) : Interceptor {
+internal object DirectMediaRedirectInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         var request = chain.request()
         repeat(6) {
             val url = request.url
-            if (!accepts(url)) {
+            if (!isTrustedDirectMediaEndpoint(url)) {
                 throw IOException("Direct media redirect is not a trusted HTTPS endpoint")
             }
             val response = chain.proceed(request)

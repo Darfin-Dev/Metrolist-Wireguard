@@ -105,15 +105,8 @@ class BrowseViewModel(
                         loadBrowsePage(
                             current,
                             visited,
-                            loadSections = {
-                                repository.getHomeSectionsContinuation(
-                                    it,
-                                    isPersonal = requestLogin,
-                                    loadAllPages = false,
-                                    visitorData = current.visitorData,
-                                )
-                            },
-                            loadShelf = { repository.getBrowseShelfContinuation(it, requestLogin, current.visitorData) },
+                            loadSections = { repository.getHomeSectionsContinuation(it, isPersonal = requestLogin, loadAllPages = false) },
+                            loadShelf = { repository.getBrowseShelfContinuation(it, requestLogin) },
                         )
                     if (generation != requestGeneration) return@launch
                     seenTokens += token

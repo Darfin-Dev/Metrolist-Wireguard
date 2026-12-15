@@ -11,6 +11,7 @@ internal class TimestampAudioOutput(
     output: AudioOutput,
     private val bytesPerFrame: Int,
     readTimestamp: (AudioTimestamp) -> Boolean,
+    private val routeId: () -> Int?,
     nanoTime: () -> Long = System::nanoTime,
 ) : ForwardingAudioOutput(output) {
     private val clock = AudioTimestampClock(output.sampleRate, readTimestamp, nanoTime)
@@ -18,39 +19,18 @@ internal class TimestampAudioOutput(
     private var playing = false
     private var stopped = false
     private var pausedPositionUs: Long? = null
-
-    // Serialized on AudioTrack's main-looper routing callback; polled on the playback thread without touching routedDevice.
-    @Volatile private var routeGeneration = 0L
-    private var observedRouteGeneration = 0L
+    private var currentRouteId = routeId()
     private var lastPositionUs = 0L
-
-    // AudioTrack.getPlaybackParams allocates through JNI; read it lazily during playback and invalidate on changes.
-    private var speed: Float? = null
-    private var speedReadFailed = false
-
-    fun onRoutingChanged() {
-        routeGeneration++
-    }
 
     override fun getPositionUs(): Long {
         val fallbackUs = super.getPositionUs()
         if (!playing) return pausedPositionUs ?: fallbackUs
-        val generation = routeGeneration
-        if (generation != observedRouteGeneration) {
-            observedRouteGeneration = generation
+        val route = routeId()
+        if (route != currentRouteId) {
+            currentRouteId = route
             clock.reset()
         }
-        val currentSpeed =
-            speed ?: if (speedReadFailed) {
-                null
-            } else {
-                readPlaybackSpeed().also {
-                    if (it != null) speed = it else speedReadFailed = true
-                }
-            }
-        val positionUs =
-            currentSpeed?.let { clock.positionUs(writtenBytes / bytesPerFrame, it, sampleTimestamp = !stopped) }
-                ?: fallbackUs
+        val positionUs = clock.positionUs(writtenBytes / bytesPerFrame, playbackParameters.speed, sampleTimestamp = !stopped) ?: fallbackUs
         lastPositionUs = maxOf(lastPositionUs, positionUs)
         return lastPositionUs
     }
@@ -69,7 +49,6 @@ internal class TimestampAudioOutput(
     override fun play() {
         clock.reset()
         pausedPositionUs = null
-        if (speed == null) speedReadFailed = false
         super.play()
         playing = true
     }
@@ -92,23 +71,13 @@ internal class TimestampAudioOutput(
         stopped = false
         pausedPositionUs = null
         lastPositionUs = 0L
-        if (speed == null) speedReadFailed = false
         clock.reset(resetFrames = true)
     }
 
     override fun setPlaybackParameters(playbackParams: PlaybackParameters) {
         super.setPlaybackParameters(playbackParams)
-        speed = null
-        speedReadFailed = false
         clock.reset()
     }
-
-    private fun readPlaybackSpeed(): Float? =
-        try {
-            playbackParameters.speed
-        } catch (_: RuntimeException) {
-            null
-        }
 }
 
 internal class AudioTimestampClock(

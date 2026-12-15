@@ -151,11 +151,8 @@ object EqualizerProfiles {
             return EqualizerConfiguration(profile, profile?.outputGainDb ?: Settings.shared.audioBoostDb.toDouble())
         }
 
-    private val disabledConfiguration = EqualizerConfiguration(null, 0.0)
-
-    // The audio thread reads this for every PCM chunk, so skip profile lookup while the equalizer is off.
     val configuration: EqualizerConfiguration
-        get() = if (Settings.shared.equalizerEnabled) selectedConfiguration else disabledConfiguration
+        get() = selectedConfiguration.takeIf { Settings.shared.equalizerEnabled } ?: EqualizerConfiguration(null, 0.0)
 
     val isEnabled: Boolean
         get() = Settings.shared.equalizerEnabled && (activeProfile != null || selectedConfiguration.preampDb != 0.0)

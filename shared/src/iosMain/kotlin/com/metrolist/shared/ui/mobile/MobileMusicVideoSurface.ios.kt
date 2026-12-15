@@ -31,11 +31,8 @@ import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.playback.LocalPlaybackController
 import com.metrolist.shared.ui.player.LocalPlayerPositionActive
-import com.metrolist.shared.ui.settings.IosKeepScreenOnEffect
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import org.jetbrains.compose.resources.stringResource
 import platform.CoreGraphics.CGRectMake
@@ -60,15 +57,14 @@ internal actual fun MobileMusicVideoSurface(
     val controller = LocalPlaybackController.current
     val iosController = controller as? IosPlaybackController
     val surfaceVisible = LocalPlayerPositionActive.current
-    val state by controller.presentationState.collectAsState(initial = controller.state.value)
+    val state by controller.state.collectAsState()
     val resource = state.videoPlaybackResource
     val url = resource?.videoUrl?.takeIf { state.isVideoModeActive }
-    if (url == null) {
+    if (url == null || resource == null) {
         Box(modifier)
         return
     }
 
-    IosKeepScreenOnEffect(state.isPlaying && surfaceVisible)
     val video =
         remember(controller, url, resource.headers) {
             iosController?.musicVideoSurfacePlayer(url, resource.headers) ?: IosMusicVideoSurfacePlayer(url, resource.headers)
@@ -102,6 +98,7 @@ internal actual fun MobileMusicVideoSurface(
     LaunchedEffect(video, fillContainer) { video.setFillContainer(fillContainer) }
     LaunchedEffect(
         video,
+        state.positionMs,
         state.isPlaying,
         state.playbackSpeed,
         state.isLoading,
@@ -110,28 +107,17 @@ internal actual fun MobileMusicVideoSurface(
         foreground,
         surfaceVisible,
     ) {
-        if (!foreground || !surfaceVisible) {
-            video.synchronize(0L, false, state.playbackSpeed, surfaceVisible = false)
-            return@LaunchedEffect
-        }
-        val positionFlow = controller.positionFlow ?: controller.state.map { it.positionMs }.distinctUntilChanged()
-        positionFlow.collect { rawPositionMs ->
-            val positionMap = state.videoPositionMap
-            val targetPosition = positionMap?.mapPosition(rawPositionMs) ?: rawPositionMs
-            val positionMapped = positionMap?.containsSourcePosition(rawPositionMs) ?: true
-            video.synchronize(
-                targetPosition,
-                state.isPlaying && !state.isLoading && state.isVideoModeActive && foreground && positionMapped,
-                state.playbackSpeed,
-                surfaceVisible = true,
-            )
-        }
+        val positionMap = state.videoPositionMap
+        val targetPosition = positionMap?.mapPosition(state.positionMs) ?: state.positionMs
+        val positionMapped = positionMap?.containsSourcePosition(state.positionMs) ?: true
+        video.synchronize(
+            targetPosition,
+            state.isPlaying && !state.isLoading && state.isVideoModeActive && foreground && positionMapped,
+            state.playbackSpeed,
+            surfaceVisible,
+        )
     }
     LaunchedEffect(video, foreground, surfaceVisible) {
-        if (!foreground || !surfaceVisible) {
-            firstFrameRendered = false
-            return@LaunchedEffect
-        }
         while (isActive) {
             if (video.hasFailed()) {
                 controller.reportVideoPlaybackFailure()
@@ -141,8 +127,12 @@ internal actual fun MobileMusicVideoSurface(
                 controller.reportVideoPlaybackFailure()
                 break
             }
-            video.applyPendingSeek()
-            firstFrameRendered = video.ready && video.positionSynchronized
+            if (foreground && surfaceVisible) video.applyPendingSeek()
+            if (foreground && surfaceVisible && video.ready && video.positionSynchronized) {
+                firstFrameRendered = true
+            } else {
+                firstFrameRendered = false
+            }
             delay(250)
         }
     }

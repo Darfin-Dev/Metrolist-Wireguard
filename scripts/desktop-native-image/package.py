@@ -26,15 +26,14 @@ MACOS_JDK_DYLIBS = (
 
 def archive(directory, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as output:
+    with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_DEFLATED) as output:
         for path in sorted(directory.rglob('*')):
             if path.is_file():
-                output.write(
-                    path,
-                    arcname=path.relative_to(directory).as_posix(),
-                    compress_type=zipfile.ZIP_DEFLATED,
-                    compresslevel=9,
-                )
+                info = zipfile.ZipInfo(path.relative_to(directory).as_posix())
+                info.external_attr = path.stat().st_mode << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                with path.open('rb') as source, output.open(info, 'w') as target:
+                    shutil.copyfileobj(source, target)
 
 
 def validate_windows(image):

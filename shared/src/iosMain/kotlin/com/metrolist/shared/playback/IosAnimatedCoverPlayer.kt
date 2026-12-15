@@ -2,7 +2,6 @@ package com.metrolist.shared.playback
 
 import com.metrolist.shared.api.artwork.CanvasPlaybackWatchdog
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.coroutines.CoroutineScope
 import platform.AVFoundation.AVLayerVideoGravityResizeAspectFill
 import platform.AVFoundation.AVPlayerItem
 import platform.AVFoundation.AVPlayerItemStatusFailed
@@ -16,7 +15,6 @@ import platform.AVFoundation.currentTime
 import platform.AVFoundation.muted
 import platform.AVFoundation.pause
 import platform.AVFoundation.play
-import platform.AVFoundation.preventsDisplaySleepDuringVideoPlayback
 import platform.AVFoundation.status
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.Foundation.NSURL
@@ -37,7 +35,6 @@ internal class IosAnimatedCoverPlayer(
 
     init {
         player.muted = true
-        player.preventsDisplaySleepDuringVideoPlayback = false
         layer.videoGravity = AVLayerVideoGravityResizeAspectFill
         looper =
             NSURL.URLWithString(url)?.let { nativeUrl ->
@@ -58,38 +55,6 @@ internal class IosAnimatedCoverPlayer(
     }
 
     val ready: Boolean get() = !closed && layer.readyForDisplay
-
-    internal fun observeStatusChanges(
-        scope: CoroutineScope,
-        onChange: () -> Unit,
-    ): () -> Unit {
-        var currentItemObservation: IosKeyValueObservation? = null
-
-        fun observeCurrentItem() {
-            currentItemObservation?.close()
-            currentItemObservation =
-                player.currentItem?.let { item ->
-                    IosKeyValueObservation(item, listOf("status"), scope) { onChange() }
-                }
-        }
-        observeCurrentItem()
-        val observations =
-            buildList {
-                looper?.let { add(IosKeyValueObservation(it, listOf("status"), scope) { onChange() }) }
-                add(
-                    IosKeyValueObservation(player, listOf("currentItem"), scope) {
-                        observeCurrentItem()
-                        onChange()
-                    },
-                )
-                add(IosKeyValueObservation(layer, listOf("readyForDisplay"), scope) { onChange() })
-            }
-        return {
-            currentItemObservation?.close()
-            currentItemObservation = null
-            observations.forEach(IosKeyValueObservation::close)
-        }
-    }
 
     fun hasFailed(nowMs: Long): Boolean {
         if (closed) return false

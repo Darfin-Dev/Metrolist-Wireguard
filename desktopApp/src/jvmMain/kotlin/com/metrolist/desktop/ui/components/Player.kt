@@ -63,6 +63,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -130,12 +131,12 @@ import com.metrolist.shared.ui.components.VintagePlayerControls
 import com.metrolist.shared.ui.components.VintagePlayerControlsText
 import com.metrolist.shared.ui.components.isLikedAsState
 import com.metrolist.shared.ui.components.rememberTrackMarquee
-import com.metrolist.shared.ui.components.sliders.MetroProgressTransitionState
 import com.metrolist.shared.ui.components.sliders.PlaybackProgressSlider
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.menu.SongDetailsContent
 import com.metrolist.shared.ui.menu.cursorContextMenu
 import com.metrolist.shared.ui.menu.rememberCursorContextMenuState
+import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.theme.uiEnhanced
@@ -144,7 +145,6 @@ import com.metrolist.shared.utils.formatDuration
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.core.context.GlobalContext
 import kotlin.math.abs
@@ -154,10 +154,15 @@ import com.metrolist.shared.ui.components.SleepTimerDialog as SharedSleepTimerDi
 @Composable
 fun PersistentPlayerDrawer(
     colorScheme: ColorScheme,
-    preferredWidth: Dp,
     availableWidth: Dp,
     modifier: Modifier = Modifier,
 ) {
+    val preferredWidth =
+        when (AdaptiveWidthBreakpoint.of(currentWindowAdaptiveInfoV2().windowSizeClass.minWidthDp.dp)) {
+            AdaptiveWidthBreakpoint.COMPACT -> 300.dp
+            AdaptiveWidthBreakpoint.MEDIUM, AdaptiveWidthBreakpoint.EXPANDED -> 320.dp
+            else -> 400.dp
+        }
     val drawerOpen =
         UiState.showPersistentPlayerDrawer &&
             PlayerState.currentTrack != null &&
@@ -185,10 +190,15 @@ fun PersistentPlayerDrawer(
 @Composable
 fun LyricsDrawer(
     colorScheme: ColorScheme,
-    preferredWidth: Dp,
     availableWidth: Dp,
     modifier: Modifier = Modifier,
 ) {
+    val preferredWidth =
+        when (AdaptiveWidthBreakpoint.of(currentWindowAdaptiveInfoV2().windowSizeClass.minWidthDp.dp)) {
+            AdaptiveWidthBreakpoint.COMPACT -> 300.dp
+            AdaptiveWidthBreakpoint.MEDIUM, AdaptiveWidthBreakpoint.EXPANDED -> 320.dp
+            else -> 420.dp
+        }
     val drawerOpen =
         UiState.showLyricsDrawer &&
             PlayerState.currentTrack != null &&
@@ -225,14 +235,12 @@ internal fun SleepTimerDialog(onDismiss: () -> Unit) {
                 stopAfterCurrentSong = PlayerState.sleepTimerStopAfterCurrentSong,
                 fadeOut = PlayerState.sleepTimerFadeOut,
                 finishCurrentSong = PlayerState.sleepTimerFinishCurrentSong,
-                stopAtEndOfPlaylist = PlayerState.sleepTimerStopAtEndOfPlaylist,
             ),
         onDismiss = onDismiss,
         onStart = { durationMs, fadeOut, finishCurrentSong ->
             PlayerState.startSleepTimer(durationMs, stopAfterCurrentSong = false, fadeOut = fadeOut, finishCurrentSong = finishCurrentSong)
         },
         onStopAfterCurrentSong = { fadeOut -> PlayerState.startSleepTimer(0L, stopAfterCurrentSong = true, fadeOut = fadeOut) },
-        onStopAtEndOfPlaylist = PlayerState::stopSleepTimerAtEndOfPlaylist,
         onCancelTimer = PlayerState::clearSleepTimer,
         allowEndOfSong = !PlayerState.isLiveStream,
     )
@@ -354,8 +362,6 @@ fun PlayerSlider(
     showThumb: Boolean = true,
     valueProvider: () -> Float = { value },
     bufferedValueProvider: () -> Float = { bufferedValue },
-    songId: String? = null,
-    metroTransitionState: MetroProgressTransitionState = remember { MetroProgressTransitionState() },
 ) {
     PlaybackProgressSlider(
         value = value,
@@ -375,10 +381,8 @@ fun PlayerSlider(
                 inactiveTrackColor = color.copy(alpha = 0.24f),
                 disabledInactiveTrackColor = color.copy(alpha = 0.24f),
             ),
-        bufferedFractionProvider = bufferedValueProvider,
+        bufferedFraction = bufferedValueProvider(),
         modifier = modifier,
-        metroTransitionState = metroTransitionState,
-        songId = songId,
     )
 }
 
@@ -387,8 +391,6 @@ fun LiveProgressBar(
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.primary,
     style: SliderStyle = Settings.shared.sliderStyle,
-    songId: String? = PlayerState.currentTrackOccurrenceId,
-    metroTransitionState: MetroProgressTransitionState = remember { MetroProgressTransitionState() },
 ) {
     PlayerSlider(
         value = 1f,
@@ -402,8 +404,6 @@ fun LiveProgressBar(
         enabled = false,
         showThumb = false,
         modifier = modifier,
-        songId = songId,
-        metroTransitionState = metroTransitionState,
     )
 }
 
@@ -411,43 +411,52 @@ fun LiveProgressBar(
 @Composable
 private fun StandardPlayerProgress(colorScheme: ColorScheme) {
     if (UiState.videoFullscreenObscuresPlayer) return
+    val playerPosition = rememberPlaybackSecondPosition()
     val playerBufferedPosition = PlayerState.playbackBufferedPosition.collectAsSecondsState()
     val playerDuration by PlayerState.playbackDuration.collectAsState()
     val isPlaying = PlayerState.isPlaying
     val isListenTogetherGuest = ListenTogetherState.isListenTogetherGuest()
 
     val isLive = playerIsLiveStream()
-    val currentSongId = PlayerState.currentTrackOccurrenceId
-    val metroTransitionState = remember { MetroProgressTransitionState() }
     var sliderWidthPx by remember { mutableIntStateOf(0) }
     val smoothPosition = rememberPlayerProgressPosition(playerDuration, sliderWidthPx, isLive)
     // Read the initial slider value without subscribing this row to position samples.
     val sampledProgress = if (playerDuration > 0L) PlayerState.playbackPosition.value.toFloat() / playerDuration else 0f
     val maxProgress = if (PlayerState.isCrossfading) 0.995f else 1f
 
-    val isDragging = remember { mutableStateOf(false) }
+    var isDragging by remember { mutableStateOf(false) }
     var pendingSeekTargetMs by remember { mutableStateOf<Long?>(null) }
     var dragStartPosMs by remember { mutableLongStateOf(-1L) }
-    val sliderValue = remember { mutableFloatStateOf(0f) }
+    var sliderValue by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(pendingSeekTargetMs) {
+        if (pendingSeekTargetMs != null) {
+            delay(1200.milliseconds)
+            pendingSeekTargetMs = null
+        }
+    }
+
+    LaunchedEffect(isDragging, pendingSeekTargetMs, dragStartPosMs) {
+        if (isDragging) return@LaunchedEffect
         val targetMs = pendingSeekTargetMs ?: return@LaunchedEffect
-        val timeout =
-            launch {
-                delay(1200.milliseconds)
+        PlayerState.playbackPosition.collect { sample ->
+            if (sample != dragStartPosMs && abs(sample - targetMs) < 2000L) {
                 pendingSeekTargetMs = null
             }
-        try {
-            PlayerState.playbackPosition.collect { sample ->
-                if (!isDragging.value && sample != dragStartPosMs && abs(sample - targetMs) < 2000L) {
-                    pendingSeekTargetMs = null
-                }
-            }
-        } finally {
-            timeout.cancel()
         }
     }
 
     val canSeek = !isListenTogetherGuest && !isLive
+
+    val displayPosition = {
+        when {
+            isDragging || pendingSeekTargetMs != null -> (sliderValue * playerDuration).toLong()
+
+            isLive -> playerPosition.value
+
+            // The seek bar's clock, so the label changes in the same repaint as a progress step.
+            else -> smoothPosition.longValue
+        }
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp),
@@ -455,28 +464,19 @@ private fun StandardPlayerProgress(colorScheme: ColorScheme) {
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         if (isLive) {
-            val playerPosition = rememberPlaybackSecondPosition()
             LiveBadge()
             LiveProgressBar(
                 modifier = Modifier.weight(1f),
                 color = colorScheme.primary,
-                songId = currentSongId,
-                metroTransitionState = metroTransitionState,
             )
             PlayerProgressTime(
-                positionProvider = { playerPosition.value },
+                positionProvider = displayPosition,
                 style = MaterialTheme.typography.labelMedium,
                 color = colorScheme.onSurfaceVariant,
                 modifier = Modifier.widthIn(min = 52.dp),
                 textAlign = TextAlign.Center,
             )
         } else {
-            val displayPosition = {
-                when {
-                    isDragging.value || pendingSeekTargetMs != null -> (sliderValue.floatValue * playerDuration).toLong()
-                    else -> smoothPosition.longValue
-                }
-            }
             PlayerProgressTime(
                 positionProvider = displayPosition,
                 style = MaterialTheme.typography.labelMedium,
@@ -485,31 +485,29 @@ private fun StandardPlayerProgress(colorScheme: ColorScheme) {
                 textAlign = TextAlign.Center,
             )
             PlayerSlider(
-                value = sampledProgress.coerceIn(0f, maxProgress),
-                songId = currentSongId,
-                metroTransitionState = metroTransitionState,
+                value = if (isDragging || pendingSeekTargetMs != null) sliderValue else sampledProgress.coerceIn(0f, maxProgress),
                 valueProvider = {
                     when {
-                        isDragging.value || pendingSeekTargetMs != null -> sliderValue.floatValue
+                        isDragging || pendingSeekTargetMs != null -> sliderValue
                         playerDuration > 0L -> (smoothPosition.longValue.toFloat() / playerDuration.toFloat()).coerceIn(0f, maxProgress)
                         else -> 0f
                     }
                 },
                 onValueChange = {
                     if (canSeek) {
-                        if (!isDragging.value) {
-                            isDragging.value = true
+                        if (!isDragging) {
+                            isDragging = true
                             dragStartPosMs = PlayerState.playbackPosition.value
                         }
                         pendingSeekTargetMs = null
-                        sliderValue.floatValue = it
+                        sliderValue = it
                     }
                 },
                 onValueChangeFinished = {
                     if (canSeek) {
-                        val targetMs = (sliderValue.floatValue * playerDuration).toLong()
-                        PlayerState.seekTo(sliderValue.floatValue)
-                        isDragging.value = false
+                        val targetMs = (sliderValue * playerDuration).toLong()
+                        PlayerState.seekTo(sliderValue)
+                        isDragging = false
                         pendingSeekTargetMs = targetMs
                     }
                 },
@@ -737,7 +735,39 @@ fun StandardBottomPlayer(
 
                         if (!isListenTogetherGuest) {
                             Spacer(Modifier.width(8.dp))
-                            CompactPlayPauseButton(colorScheme)
+
+                            Surface(
+                                shape = CircleShape,
+                                color = colorScheme.primaryContainer,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                IconButton(
+                                    onClick = { PlayerState.togglePlay() },
+                                    modifier = Modifier.fillMaxSize(),
+                                    shapes = IconButtonDefaults.shapes(),
+                                ) {
+                                    if (PlayerState.isPlaybackLoading) {
+                                        LoadingIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            color = colorScheme.onPrimaryContainer,
+                                        )
+                                    } else {
+                                        Icon(
+                                            if (PlayerState.isPlaying) {
+                                                MetrolistIcons.Rounded.Pause
+                                            } else {
+                                                MetrolistIcons.Rounded.PlayArrow
+                                            },
+                                            contentDescription =
+                                                stringResource(
+                                                    if (PlayerState.isPlaying) Res.string.pause else Res.string.play,
+                                                ),
+                                            tint = colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         Spacer(Modifier.width(8.dp))
@@ -965,6 +995,84 @@ fun StandardBottomPlayer(
                         }
                     }
 
+                    val controlsSection: @Composable (Modifier) -> Unit = { sectionModifier ->
+                        Row(
+                            modifier = sectionModifier.fillMaxHeight(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = if (swapControls) Arrangement.Start else Arrangement.Center,
+                        ) {
+                            if (!isListenTogetherGuest) {
+                                if (Settings.shared.playerType == PlayerType.VINTAGE ||
+                                    Settings.shared.playerType == PlayerType.CLASSIC
+                                ) {
+                                    VintagePlayerControls(
+                                        text =
+                                            VintagePlayerControlsText(
+                                                previous = stringResource(Res.string.previous),
+                                                play = stringResource(Res.string.play),
+                                                pause = stringResource(Res.string.pause),
+                                                next = stringResource(Res.string.next),
+                                            ),
+                                        isPlaying = PlayerState.isPlaying,
+                                        isLoading = PlayerState.isPlaybackLoading,
+                                        onSkipPrevious =
+                                            if (PlayerState.canSkipPrevious) {
+                                                { PlayerState.skipPrevious() }
+                                            } else {
+                                                null
+                                            },
+                                        onTogglePlay = { PlayerState.togglePlay() },
+                                        onSkipNext = { PlayerState.skipNext() },
+                                        sideButtonColor = MaterialTheme.colorScheme.onSurface,
+                                        buttonSize = if (isCompact) 52.dp else 60.dp,
+                                        playButtonSize = if (isCompact) 56.dp else 64.dp,
+                                        iconSize = if (isCompact) 40.dp else 48.dp,
+                                        playIconSize = if (isCompact) 46.dp else 56.dp,
+                                        spacing = if (isCompact) 12.dp else 20.dp,
+                                        modifier =
+                                            Modifier.widthIn(
+                                                max =
+                                                    when {
+                                                        isMedium -> 260.dp
+                                                        else -> 320.dp
+                                                    },
+                                            ),
+                                    )
+                                } else {
+                                    PlayerPrimaryControls(
+                                        isPlaying = PlayerState.isPlaying,
+                                        isLoading = PlayerState.isPlaybackLoading,
+                                        playText = stringResource(Res.string.play),
+                                        pauseText = stringResource(Res.string.pause),
+                                        onSkipPrevious =
+                                            if (PlayerState.canSkipPrevious) {
+                                                { PlayerState.skipPrevious() }
+                                            } else {
+                                                null
+                                            },
+                                        onTogglePlay = { PlayerState.togglePlay() },
+                                        onSkipNext = { PlayerState.skipNext() },
+                                        modifier =
+                                            Modifier.widthIn(
+                                                max =
+                                                    when {
+                                                        isMedium -> 220.dp
+                                                        else -> 280.dp
+                                                    },
+                                            ),
+                                        buttonHeight = controlsButtonHeight,
+                                        showLabels = isWide,
+                                        sideButtonContainerColor = colorScheme.surfaceContainerHighest,
+                                        sideButtonContentColor = colorScheme.onSurfaceVariant,
+                                        centerButtonContainerColor = colorScheme.primaryContainer,
+                                        centerButtonContentColor = colorScheme.onPrimaryContainer,
+                                        useRoundedRect = Settings.shared.useRoundedRectPlayButton,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     val songInfoWeight =
                         when {
                             isMedium || isExpanded -> 1.2f
@@ -978,32 +1086,14 @@ fun StandardBottomPlayer(
                     val actionsWeight = if (swapControls && isMedium) 1.8f else 1f
 
                     if (swapControls) {
-                        StandardBottomPlayerControls(
-                            isListenTogetherGuest = isListenTogetherGuest,
-                            swapControls = true,
-                            isCompact = isCompact,
-                            isMedium = isMedium,
-                            isWide = isWide,
-                            controlsButtonHeight = controlsButtonHeight,
-                            colorScheme = colorScheme,
-                            modifier = Modifier.weight(controlsWeight),
-                        )
+                        controlsSection(Modifier.weight(controlsWeight))
                         Spacer(Modifier.width(sectionGap))
                         songInfoSection(Modifier.weight(songInfoWeight), true)
                         Spacer(Modifier.width(sectionGap))
                     } else {
                         songInfoSection(Modifier.weight(1f), false)
                         Spacer(Modifier.width(sectionGap))
-                        StandardBottomPlayerControls(
-                            isListenTogetherGuest = isListenTogetherGuest,
-                            swapControls = false,
-                            isCompact = isCompact,
-                            isMedium = isMedium,
-                            isWide = isWide,
-                            controlsButtonHeight = controlsButtonHeight,
-                            colorScheme = colorScheme,
-                            modifier = Modifier,
-                        )
+                        controlsSection(Modifier)
                         Spacer(Modifier.width(sectionGap))
                     }
 
@@ -1068,124 +1158,6 @@ fun StandardBottomPlayer(
             song = PlayerState.currentTrack,
             onDismiss = { showDetailsDialog = false },
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun CompactPlayPauseButton(colorScheme: ColorScheme) {
-    val isPlaying = PlayerState.isPlaying
-    val isLoading = PlayerState.isPlaybackLoading
-    Surface(
-        shape = CircleShape,
-        color = colorScheme.primaryContainer,
-        modifier = Modifier.size(36.dp),
-    ) {
-        IconButton(
-            onClick = { PlayerState.togglePlay() },
-            modifier = Modifier.fillMaxSize(),
-            shapes = IconButtonDefaults.shapes(),
-        ) {
-            if (isLoading) {
-                LoadingIndicator(
-                    modifier = Modifier.size(20.dp),
-                    color = colorScheme.onPrimaryContainer,
-                )
-            } else {
-                Icon(
-                    if (isPlaying) MetrolistIcons.Rounded.Pause else MetrolistIcons.Rounded.PlayArrow,
-                    contentDescription = stringResource(if (isPlaying) Res.string.pause else Res.string.play),
-                    tint = colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StandardBottomPlayerControls(
-    isListenTogetherGuest: Boolean,
-    swapControls: Boolean,
-    isCompact: Boolean,
-    isMedium: Boolean,
-    isWide: Boolean,
-    controlsButtonHeight: Dp,
-    colorScheme: ColorScheme,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier.fillMaxHeight(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = if (swapControls) Arrangement.Start else Arrangement.Center,
-    ) {
-        if (!isListenTogetherGuest) {
-            val isPlaying = PlayerState.isPlaying
-            val isLoading = PlayerState.isPlaybackLoading
-            val onSkipPrevious: (() -> Unit)? =
-                if (PlayerState.canSkipPrevious) {
-                    { PlayerState.skipPrevious() }
-                } else {
-                    null
-                }
-            if (Settings.shared.playerType == PlayerType.VINTAGE ||
-                Settings.shared.playerType == PlayerType.CLASSIC
-            ) {
-                VintagePlayerControls(
-                    text =
-                        VintagePlayerControlsText(
-                            previous = stringResource(Res.string.previous),
-                            play = stringResource(Res.string.play),
-                            pause = stringResource(Res.string.pause),
-                            next = stringResource(Res.string.next),
-                        ),
-                    isPlaying = isPlaying,
-                    isLoading = isLoading,
-                    onSkipPrevious = onSkipPrevious,
-                    onTogglePlay = { PlayerState.togglePlay() },
-                    onSkipNext = { PlayerState.skipNext() },
-                    sideButtonColor = MaterialTheme.colorScheme.onSurface,
-                    buttonSize = if (isCompact) 52.dp else 60.dp,
-                    playButtonSize = if (isCompact) 56.dp else 64.dp,
-                    iconSize = if (isCompact) 40.dp else 48.dp,
-                    playIconSize = if (isCompact) 46.dp else 56.dp,
-                    spacing = if (isCompact) 12.dp else 20.dp,
-                    modifier =
-                        Modifier.widthIn(
-                            max =
-                                when {
-                                    isMedium -> 260.dp
-                                    else -> 320.dp
-                                },
-                        ),
-                )
-            } else {
-                PlayerPrimaryControls(
-                    isPlaying = isPlaying,
-                    isLoading = isLoading,
-                    playText = stringResource(Res.string.play),
-                    pauseText = stringResource(Res.string.pause),
-                    onSkipPrevious = onSkipPrevious,
-                    onTogglePlay = { PlayerState.togglePlay() },
-                    onSkipNext = { PlayerState.skipNext() },
-                    modifier =
-                        Modifier.widthIn(
-                            max =
-                                when {
-                                    isMedium -> 220.dp
-                                    else -> 280.dp
-                                },
-                        ),
-                    buttonHeight = controlsButtonHeight,
-                    showLabels = isWide,
-                    sideButtonContainerColor = colorScheme.surfaceContainerHighest,
-                    sideButtonContentColor = colorScheme.onSurfaceVariant,
-                    centerButtonContainerColor = colorScheme.primaryContainer,
-                    centerButtonContentColor = colorScheme.onPrimaryContainer,
-                    useRoundedRect = Settings.shared.useRoundedRectPlayButton,
-                )
-            }
-        }
     }
 }
 

@@ -1,12 +1,10 @@
 name: CI
 
 on:
-  # Main is verified once a day, which also refreshes the Gradle caches PRs read. Releases dispatch CI on main.
-  schedule:
-    - cron: '0 2 * * *'
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -19,14 +17,12 @@ concurrency:
 jobs:
   changes:
     name: Select checks and repository checks
-    if: ${{ !github.event.pull_request.draft }}
     runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 5
     outputs:
       android: ${{ steps.paths.outputs.android }}
       desktop: ${{ steps.paths.outputs.desktop }}
       ios: ${{ steps.paths.outputs.ios }}
-      ios-specific: ${{ steps.paths.outputs.ios-specific }}
       shared-only: ${{ steps.paths.outputs.shared-only }}
     steps:
       - name: Check out repository history
@@ -64,7 +60,7 @@ jobs:
     uses: ./.github/workflows/reusable-android-build.yml
     with:
       variant: debug
-      assemble: ${{ github.event_name != 'schedule' }}
+      assemble: ${{ github.event_name != 'push' }}
       cache-read-only: ${{ github.event_name == 'pull_request' }}
     secrets:
       KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH || secrets.KEYSTORE }}
@@ -83,7 +79,7 @@ jobs:
     if: needs.changes.outputs.desktop == 'true'
     uses: ./.github/workflows/reusable-desktop-verify.yml
     with:
-      compile: ${{ github.event_name != 'schedule' }}
+      compile: ${{ github.event_name != 'push' }}
       shared-only: ${{ needs.changes.outputs.shared-only == 'true' }}
       cache-read-only: ${{ github.event_name == 'pull_request' }}
     secrets:
@@ -96,8 +92,7 @@ jobs:
   ios:
     name: iOS
     needs: changes
-    # macOS minutes cost ten times Linux ones, so PRs that only touch common code leave iOS to the daily run.
-    if: needs.changes.outputs.ios == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.ios-specific == 'true')
+    if: needs.changes.outputs.ios == 'true'
     uses: ./.github/workflows/reusable-ios-build.yml
     with:
       cache-read-only: ${{ github.event_name == 'pull_request' }}

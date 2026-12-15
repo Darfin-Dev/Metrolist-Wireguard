@@ -16,7 +16,7 @@ internal fun configureDesktopJvmErrorFile() {
 
         ProcessBuilder(desktopRestartCommand())
             .withJvmErrorFile(directory)
-            .prepareDesktopRelaunch(resetWaylandFallback = false)
+            .prepareDesktopRelaunch()
             .inheritIO()
             .start()
         exitProcess(0)

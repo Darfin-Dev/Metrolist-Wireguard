@@ -101,16 +101,16 @@ aur-install:
 
 .PHONY: android-debug android-debug-clean android-release android-release-clean
 android-debug:
-	./gradlew :androidApp:assembleStandardDebug
+	./gradlew :androidApp:assembleDebug
 
 android-debug-clean:
-	./gradlew clean :androidApp:assembleStandardDebug
+	./gradlew clean :androidApp:assembleDebug
 
 android-release:
-	./gradlew :androidApp:assembleStandardRelease
+	./gradlew :androidApp:assembleRelease
 
 android-release-clean:
-	./gradlew clean :androidApp:assembleStandardRelease
+	./gradlew clean :androidApp:assembleRelease
 
 .PHONY: ios-project ios-build ios-ipa ios-sim-run ios-test ios-clean
 ios-project:

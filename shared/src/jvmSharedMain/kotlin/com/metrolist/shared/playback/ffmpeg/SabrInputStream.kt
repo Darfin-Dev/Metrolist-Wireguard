@@ -47,7 +47,6 @@ class SabrInputStream(
     private val readTimeoutMs: Long = DEFAULT_READ_TIMEOUT_MS,
     private val seekPrerollMs: Long = DEFAULT_SEEK_PREROLL_MS,
     startImmediately: Boolean = true,
-    initialPlayerTimeMs: Long = 0L,
     tempDirectory: File = File(checkNotNull(System.getProperty("java.io.tmpdir")) { "JVM temporary directory is unavailable" }),
 ) : InputStream(),
     SeekableMediaInput,
@@ -60,7 +59,7 @@ class SabrInputStream(
     private val cacheFile get() = backing.data
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private var playbackPositionMs = initialPlayerTimeMs.coerceAtLeast(0L)
+    private var playbackPositionMs = 0L
     private var playbackSeekInProgress = false
 
     @Volatile
@@ -80,7 +79,6 @@ class SabrInputStream(
     private var producer: Job? = null
     private var producerSuspended = false
     private var producerInitialPlayerTimeMs = 0L
-    private var awaitingInitialMidSongProbe = false
     private var startupDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMs)
 
     init {
@@ -89,10 +87,7 @@ class SabrInputStream(
         require(startupTimeoutMs > 0L) { "SABR startup timeout must be positive" }
         require(readTimeoutMs > 0L) { "SABR read timeout must be positive" }
         require(seekPrerollMs >= 0L) { "SABR seek preroll must not be negative" }
-        if (startImmediately) {
-            val initialStartMs = (playbackPositionMs - seekPrerollMs).coerceAtLeast(0L)
-            startProducer(initialStartMs, isInitialMidSongStart = initialStartMs > 0L)
-        }
+        if (startImmediately) startProducer(0L)
     }
 
     fun shareCachedDataFrom(source: SabrInputStream) {
@@ -148,10 +143,7 @@ class SabrInputStream(
         startProducer(if (position == 0L && prefixEnd == null) 0L else maxOf(target, cachedChunkEndTimes[prefixEnd] ?: 0L))
     }
 
-    private fun startProducer(
-        initialPlayerTimeMs: Long,
-        isInitialMidSongStart: Boolean = false,
-    ) {
+    private fun startProducer(initialPlayerTimeMs: Long) {
         val generation =
             synchronized(stateLock) {
                 synchronized(cacheCommitLock) {
@@ -159,7 +151,6 @@ class SabrInputStream(
                     failure = null
                     completed = false
                     producerInitialPlayerTimeMs = initialPlayerTimeMs
-                    awaitingInitialMidSongProbe = isInitialMidSongStart && initialPlayerTimeMs > 0L
                     if (!receivedMedia) {
                         startupDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMs)
                     }
@@ -242,31 +233,13 @@ class SabrInputStream(
         synchronized(stateLock) {
             startIfNeeded(position)
             var availableEnd = cachedEndAt(position)
-            if (awaitingInitialMidSongProbe && availableEnd != null && position > (cachedEndAt(0L) ?: 0L)) {
-                awaitingInitialMidSongProbe = false
-            }
-
-            fun canRestartInitialMidSongProbe(): Boolean =
-                awaitingInitialMidSongProbe &&
-                    receivedMedia &&
-                    !producerSuspended &&
-                    producerInitialPlayerTimeMs > 0L &&
-                    cachedRanges.any { it.first > position }
-
             var readDeadlineNanos =
                 if (receivedMedia) {
                     System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readTimeoutMs)
                 } else {
                     startupDeadlineNanos
                 }
-            while (!closed && failure == null && availableEnd == null && (!completed || canRestartInitialMidSongProbe())) {
-                if (canRestartInitialMidSongProbe()) {
-                    // Sequential container probes past the init segment need bytes before a nonzero startup offset.
-                    startProducer(0L)
-                    readDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readTimeoutMs)
-                    availableEnd = cachedEndAt(position)
-                    continue
-                }
+            while (!closed && failure == null && !completed && availableEnd == null) {
                 try {
                     if (producerSuspended) {
                         stateLock.wait()
@@ -335,10 +308,6 @@ class SabrInputStream(
             }
             if (position < (mediaSize ?: Long.MAX_VALUE) && !isFullyCached()) {
                 val uncached = cachedEndAt(position) == null
-                // Opening byte 0 before the init segment arrives is the initial container probe, not a seek to 0.
-                if (position == 0L && uncached && !receivedMedia && producerInitialPlayerTimeMs > 0L && producer?.isActive == true) {
-                    return position
-                }
                 val targetTimeMs =
                     synchronized(playbackPositionLock) {
                         if (position == 0L && uncached) 0L else (playbackPositionMs - seekPrerollMs).coerceAtLeast(0L)
@@ -495,8 +464,8 @@ class SabrInputStream(
             if (remaining != 0) return
             synchronized(this) {
                 cache?.let { (file, data) ->
-                    val _ = runCatching { data.close() }
-                    val _ = runCatching { file.delete() }
+                    runCatching { data.close() }
+                    runCatching { file.delete() }
                 }
                 cache = null
             }
@@ -584,7 +553,6 @@ class SabrInputStream(
 
     companion object {
         const val DEFAULT_SEEK_PREROLL_MS = 10_000L
-        const val VIDEO_SEEK_PREROLL_MS = 0L
         private const val SEEK_RESTART_THRESHOLD_MS = 15_000L
         private const val DEFAULT_STARTUP_TIMEOUT_MS = 15_000L
         private const val EARLY_END_TOLERANCE_MS = 2_000L
@@ -599,10 +567,10 @@ class SabrInputStream(
             val file = File.createTempFile("metrolist-sabr-", ".media", tempDirectory)
             return try {
                 val data = RandomAccessFile(file, "rw")
-                val _ = runCatching { file.delete() }
+                runCatching { file.delete() }
                 file to data
             } catch (error: Throwable) {
-                val _ = runCatching { file.delete() }
+                runCatching { file.delete() }
                 throw error
             }
         }

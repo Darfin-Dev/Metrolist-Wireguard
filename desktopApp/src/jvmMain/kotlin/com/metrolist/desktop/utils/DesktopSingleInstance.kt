@@ -78,7 +78,7 @@ internal class SingleInstanceLock(
             for (request in requests) {
                 val payload = Files.readString(request).trim()
                 Files.deleteIfExists(request)
-                val _ = runCatching { onRestoreRequest(payload) }
+                runCatching { onRestoreRequest(payload) }
             }
         }
     }
@@ -119,14 +119,14 @@ internal class SingleInstanceLock(
     @Synchronized
     fun release() {
         if (!released.compareAndSet(false, true)) return
-        val _ = runCatching { watchService?.close() }
+        runCatching { watchService?.close() }
         watcherThread?.interrupt()
         watcherThread = null
         watchService = null
         restoreRequestHandler = null
-        val _ = runCatching { fileLock?.release() }
+        runCatching { fileLock?.release() }
         fileLock = null
-        val _ = runCatching { channel?.close() }
+        runCatching { channel?.close() }
         channel = null
     }
 }

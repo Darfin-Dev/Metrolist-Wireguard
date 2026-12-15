@@ -49,7 +49,6 @@ import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.continue_action
 import com.metrolist.shared.generated.resources.dismiss
 import com.metrolist.shared.generated.resources.download_cancel_all
-import com.metrolist.shared.generated.resources.download_cancel_all_confirmation
 import com.metrolist.shared.generated.resources.download_error_generic
 import com.metrolist.shared.generated.resources.download_error_incomplete
 import com.metrolist.shared.generated.resources.download_error_network
@@ -71,29 +70,16 @@ import com.metrolist.shared.generated.resources.remove
 import com.metrolist.shared.generated.resources.retry
 import com.metrolist.shared.generated.resources.see_all
 import com.metrolist.shared.settings.Settings
-import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.icons.MetrolistIcons
-import com.metrolist.shared.ui.settings.StorageConfirmationDialog
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
 @Composable
-fun DownloadsScreen(
-    onNavigateBack: () -> Unit,
-    requestCancelAllConfirmation: Boolean = false,
-    onCancelAllConfirmationShown: () -> Unit = {},
-) {
+fun DownloadsScreen(onNavigateBack: () -> Unit) {
     val manager: SongDownloadManager = koinInject()
     val requests by manager.requests.collectAsStateWithLifecycle()
     val visible = remember(requests) { requests.pendingDownloads() }
-    var showCancelAllDialog by remember { mutableStateOf(false) }
-    LaunchedEffect(requestCancelAllConfirmation) {
-        if (requestCancelAllConfirmation) {
-            showCancelAllDialog = true
-            onCancelAllConfirmationShown()
-        }
-    }
     SettingsSubScreen(
         title = stringResource(Res.string.downloads),
         onNavigateBack = onNavigateBack,
@@ -110,7 +96,7 @@ fun DownloadsScreen(
                 }
             }
             if (visible.isNotEmpty()) {
-                IconButton(onClick = { showCancelAllDialog = true }, shapes = IconButtonDefaults.shapes()) {
+                IconButton(onClick = manager::cancelAll, shapes = IconButtonDefaults.shapes()) {
                     Icon(MetrolistIcons.Default.Close, stringResource(Res.string.download_cancel_all))
                 }
             }
@@ -125,19 +111,6 @@ fun DownloadsScreen(
                 }
             }
         }
-    }
-
-    PopupVisibility(visible = showCancelAllDialog) {
-        StorageConfirmationDialog(
-            title = stringResource(Res.string.download_cancel_all),
-            message = stringResource(Res.string.download_cancel_all_confirmation),
-            confirmLabel = stringResource(Res.string.download_cancel_all),
-            onDismiss = { showCancelAllDialog = false },
-            onConfirm = {
-                showCancelAllDialog = false
-                manager.cancelAll()
-            },
-        )
     }
 }
 
@@ -358,5 +331,5 @@ private fun DownloadQueueRow(
 private const val PANEL_ROWS = 3
 
 private fun List<DownloadRequest>.pendingDownloads(): List<DownloadRequest> =
-    filter { it.isPending }
+    filter { it.state != DownloadQueueState.CANCELLED && it.state != DownloadQueueState.COMPLETED }
         .sortedWith(compareBy({ it.state != DownloadQueueState.RUNNING }, { it.state.ordinal }, { it.enqueuedAt }))

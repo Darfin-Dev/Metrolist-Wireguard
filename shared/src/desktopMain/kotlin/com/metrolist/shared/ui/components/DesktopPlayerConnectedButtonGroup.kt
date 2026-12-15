@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalToggleButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -32,6 +34,7 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.VerticalSlider
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
@@ -91,7 +94,7 @@ import java.util.Locale
 
 @Composable
 fun DesktopPlayerConnectedButtonGroup(
-    onQueueClick: (() -> Unit)?,
+    onQueueClick: () -> Unit,
     onLyricsClick: (() -> Unit)?,
     isLyricsActive: Boolean = false,
     isQueueActive: Boolean = false,
@@ -123,18 +126,17 @@ fun DesktopPlayerConnectedButtonGroup(
     touchTarget: Dp = 40.dp,
     sectioned: Boolean = false,
 ) {
+    val darkTheme = Settings.shared.getCurrentThemeIsDark()
     val height = if (compact) 36.dp else touchTarget
     val iconSize = if (compact) 20.dp else 24.dp
     val leftActions =
         listOfNotNull(
-            onQueueClick?.let {
-                PlayerControlAction(
-                    MetrolistIcons.AutoMirrored.Filled.QueueMusic,
-                    stringResource(Res.string.queue),
-                    it,
-                    isQueueActive,
-                )
-            },
+            PlayerControlAction(
+                MetrolistIcons.AutoMirrored.Filled.QueueMusic,
+                stringResource(Res.string.queue),
+                onQueueClick,
+                isQueueActive,
+            ),
             onLyricsClick?.let {
                 PlayerControlAction(
                     MetrolistIcons.Default.Lyrics,
@@ -264,6 +266,7 @@ fun DesktopPlayerConnectedButtonGroup(
             onVolumeChange((volume - delta * 0.05f).coerceIn(0f, 1f))
             event.changes.forEach { it.consume() }
         }
+    val filledTonalToggleButtonDefaults = FilledTonalToggleButtonDefaults.colors()
     val minimumTouchTarget = LocalMinimumInteractiveComponentSize.current.takeOrElse { 0.dp }
 
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -279,7 +282,7 @@ fun DesktopPlayerConnectedButtonGroup(
             var overflowWidth by remember(groupIndex, sectioned) { mutableIntStateOf(0) }
             val density = LocalDensity.current
             val spacingPx = with(density) { ButtonGroupDefaults.ConnectedSpaceBetween.toPx() }
-            val itemWidthPx = with(density) { playerGroupButtonWidth(height).coerceAtLeast(minimumTouchTarget).toPx() }
+            val itemWidthPx = with(density) { (height + 8.dp).coerceAtLeast(minimumTouchTarget).toPx() }
             val overflowWidthPx =
                 if (overflowWidth > 0) {
                     overflowWidth.toFloat()
@@ -302,7 +305,7 @@ fun DesktopPlayerConnectedButtonGroup(
                                     if (menuState.isShowing) {
                                         MaterialTheme.colorScheme.secondary
                                     } else {
-                                        playerInactiveControlContainerColor()
+                                        MaterialTheme.colorScheme.secondaryContainer
                                     },
                                 contentColor =
                                     if (menuState.isShowing) {
@@ -330,25 +333,52 @@ fun DesktopPlayerConnectedButtonGroup(
                             val startsSegment = index == 0
                             val endsSegment = index == lastVisibleIndex
                             Box {
-                                PlayerGroupToggleButton(
+                                ToggleButton(
                                     checked = action.checked == true,
                                     interactionSource = interactionSource,
                                     onCheckedChange = { action.onClick() },
                                     enabled = action.enabled,
-                                    leading = startsSegment,
-                                    trailing = endsSegment,
-                                    height = height,
+                                    shapes =
+                                        when {
+                                            startsSegment && endsSegment -> {
+                                                ButtonGroupDefaults.connectedLeadingButtonShapes(
+                                                    shape = CircleShape,
+                                                    pressedShape = CircleShape,
+                                                    checkedShape = CircleShape,
+                                                )
+                                            }
+
+                                            startsSegment -> {
+                                                ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                            }
+
+                                            endsSegment -> {
+                                                ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                            }
+
+                                            else -> {
+                                                ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                            }
+                                        }.let { it.copy(pressedShape = it.shape, checkedShape = it.shape) }.withStaticCorners(),
+                                    colors =
+                                        FilledTonalToggleButtonDefaults.colors(
+                                            containerColor =
+                                                filledTonalToggleButtonDefaults.containerColor.copy(
+                                                    alpha = if (darkTheme) 0.5f else 1f,
+                                                ),
+                                        ),
                                     contentPadding = PaddingValues(horizontal = if (action.text != null) 8.dp else 0.dp),
                                     modifier =
                                         Modifier
                                             .navigationPopupSource()
+                                            .height(height)
                                             .then(
                                                 if (action.text !=
                                                     null
                                                 ) {
-                                                    Modifier.widthIn(min = playerGroupButtonWidth(height))
+                                                    Modifier.widthIn(min = height + 8.dp)
                                                 } else {
-                                                    Modifier.width(playerGroupButtonWidth(height))
+                                                    Modifier.width(height + 8.dp)
                                                 },
                                             ).then(
                                                 if (action ===

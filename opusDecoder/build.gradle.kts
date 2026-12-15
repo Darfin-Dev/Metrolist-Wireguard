@@ -112,25 +112,18 @@ abstract class BuildOpusJni
 
         private fun installToolchain(sdk: File) {
             val isWindows = System.getProperty("os.name").startsWith("Windows")
-            val androidCliName = if (isWindows) "android.exe" else "android"
-            val androidCli =
+            val sdkManagerName = if (isWindows) "sdkmanager.bat" else "sdkmanager"
+            val sdkManager =
                 sdk
                     .resolve("cmdline-tools")
                     .listFiles()
                     .orEmpty()
-                    .map { it.resolve("bin/$androidCliName") }
+                    .map { it.resolve("bin/$sdkManagerName") }
                     .firstOrNull { it.isFile && (isWindows || it.canExecute()) }
-                    ?: error("Install NDK ${ndkVersion.get()} and CMake ${cmakeVersion.get()}, or current Android SDK command-line tools")
+                    ?: error("Install NDK ${ndkVersion.get()} and CMake ${cmakeVersion.get()}, or the SDK command-line tools")
+            val command = listOf(sdkManager.absolutePath, "--install", "ndk;${ndkVersion.get()}", "cmake;${cmakeVersion.get()}")
             exec.exec {
-                commandLine(
-                    androidCli.absolutePath,
-                    "--sdk=${sdk.absolutePath}",
-                    "--no-metrics",
-                    "sdk",
-                    "install",
-                    "ndk/${ndkVersion.get()}",
-                    "cmake/${cmakeVersion.get()}",
-                )
+                commandLine(if (isWindows) listOf("cmd.exe", "/d", "/c", "call") + command else command)
             }
         }
     }

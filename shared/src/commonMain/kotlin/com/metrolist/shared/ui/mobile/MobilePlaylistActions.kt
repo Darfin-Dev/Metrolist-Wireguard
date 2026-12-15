@@ -45,20 +45,23 @@ import com.metrolist.shared.db.readOnlyPlaylistDetails
 import com.metrolist.shared.db.selectablePlaylistDetails
 import com.metrolist.shared.db.syncRemotePlaylists
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.add_anyway
 import com.metrolist.shared.generated.resources.android_auto_youtube_playlist
 import com.metrolist.shared.generated.resources.cancel
 import com.metrolist.shared.generated.resources.create_playlist
+import com.metrolist.shared.generated.resources.duplicates
 import com.metrolist.shared.generated.resources.local_playlist
 import com.metrolist.shared.generated.resources.playlist_name
 import com.metrolist.shared.generated.resources.playlist_update_failed
 import com.metrolist.shared.generated.resources.save
+import com.metrolist.shared.generated.resources.skip
+import com.metrolist.shared.generated.resources.song_already_in_named_playlist
 import com.metrolist.shared.model.PlaylistItem
 import com.metrolist.shared.playlist.LibraryBookmarkMutations
 import com.metrolist.shared.playlist.storedPlaylistMembership
 import com.metrolist.shared.settings.HiddenLibraryItems
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTubeRepository
-import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.ModalBottomSheet
 import com.metrolist.shared.ui.components.PlaylistChooser
@@ -75,7 +78,7 @@ internal fun MobilePlaylistActions(
     workflow: MobilePlaylistWorkflow,
     database: MusicDatabase,
 ) {
-    if (workflow.song == null && !workflow.creating) return
+    if (workflow.song == null && !workflow.creating && workflow.duplicate == null) return
     val userPlaylists by database.dao().editablePlaylistsByCreateDateAsc().collectAsState(initial = null)
     val signedIn = AuthManager().isLoggedIn
     val hiddenVersion by HiddenLibraryItems.version.collectAsState()
@@ -96,12 +99,6 @@ internal fun MobilePlaylistActions(
             editablePlaylists.map { it.playlist },
             songIds,
         ).collect { membership = it }
-    }
-    LaunchedEffect(userPlaylists != null, editablePlaylists) {
-        if (userPlaylists != null) workflow.keepAvailablePlaylists(editablePlaylists.mapTo(mutableSetOf()) { it.id })
-    }
-    LaunchedEffect(workflow.song, membership, editablePlaylists) {
-        workflow.showContainingPlaylists(editablePlaylists.filter { it.id in membership }.map { it.playlist })
     }
     // Starts empty and loads separately so saved online playlists never delay the sheet or the selectable highlights.
     val savedPlaylists by database.dao().playlistsByCreateDateAsc().collectAsState(initial = emptyList())
@@ -144,8 +141,6 @@ internal fun MobilePlaylistActions(
     PopupContent(workflow.song.takeIf { userPlaylists != null }) { _ ->
         ModalBottomSheet(
             onDismissRequest = { workflow.dismissSong() },
-            // D-pad focus scrolling can drag the sheet down and push Add off screen.
-            gesturesEnabled = !LocalIsTv.current,
             sheetState =
                 rememberModalSheetState(
                     enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
@@ -169,7 +164,8 @@ internal fun MobilePlaylistActions(
                 membership = membership + readOnlyMembership,
                 onDismiss = { workflow.dismissSong() },
                 onChoosePlaylist = { workflow.togglePlaylist(it.playlist) },
-                selectedIds = workflow.selectedIds,
+                selectedIds = workflow.selectedPlaylists.mapTo(mutableSetOf()) { it.id },
+                completedIds = workflow.completedIds,
                 failedIds = workflow.failedIds,
                 onAdd = { workflow.addSelected() },
                 onCreatePlaylist = { workflow.showCreate() },
@@ -178,12 +174,34 @@ internal fun MobilePlaylistActions(
                 sheet = true,
                 modifier = Modifier.fillMaxHeight(),
                 readOnlyPlaylists = readOnlyPlaylists,
-                removableIds = workflow.removableIds,
             )
         }
     }
 
-    workflow.prompt.Dialog()
+    workflow.duplicate?.let { playlist ->
+        PopupContent(workflow.song) { song ->
+            AlertDialog(
+                onDismissRequest = { workflow.skipDuplicate() },
+                title = { Text(stringResource(Res.string.duplicates)) },
+                text = { Text(stringResource(Res.string.song_already_in_named_playlist, song.title, playlist.name)) },
+                confirmButton = {
+                    TextButton(
+                        enabled = !workflow.busy,
+                        onClick = {
+                            workflow.confirmDuplicate()
+                        },
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text(stringResource(Res.string.add_anyway)) }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { workflow.skipDuplicate() },
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text(stringResource(Res.string.skip)) }
+                },
+            )
+        }
+    }
 
     PopupVisibility(visible = workflow.creating) {
         AlertDialog(

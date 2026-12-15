@@ -61,10 +61,6 @@ internal class BotGuardPoTokenMinter private constructor(
     private val pendingTokens = ConcurrentHashMap<String, CancellableContinuation<String>>()
     private val exceptionHandler = CoroutineExceptionHandler { _, error -> failInitialization(error) }
 
-    // BotGuard fingerprints the real engine and platform; tokens minted under a UA claiming another one get a 403
-    // from googlevideo after the first ~1 MB, so the view and its requests keep the WebView's own UA.
-    private val userAgent: String = webView.settings.userAgentString
-
     @Volatile
     var expiresAtMs = Long.MAX_VALUE
         private set
@@ -82,6 +78,7 @@ internal class BotGuardPoTokenMinter private constructor(
     init {
         webView.settings.apply {
             javaScriptEnabled = true
+            userAgentString = USER_AGENT
             blockNetworkLoads = true
             allowFileAccess = false
             allowContentAccess = false
@@ -279,7 +276,7 @@ internal class BotGuardPoTokenMinter private constructor(
                     .Builder()
                     .url(url)
                     .apply {
-                        header("User-Agent", userAgent)
+                        header("User-Agent", USER_AGENT)
                         header("Accept", "application/json")
                         header("Content-Type", contentType)
                         header("x-goog-api-key", GOOGLE_API_KEY)
@@ -310,9 +307,8 @@ internal class BotGuardPoTokenMinter private constructor(
                         requireNotNull(WEB_PAGE_URL.toHttpUrlOrNull())
                             .newBuilder()
                             .addQueryParameter("v", challengeVideoId)
-                            .addQueryParameter("app", "desktop")
                             .build(),
-                    ).header("User-Agent", userAgent)
+                    ).header("User-Agent", USER_AGENT)
                     .header("Accept", "text/html")
                     .header("X-Goog-Visitor-Id", visitorData)
                     .header("Cookie", listOfNotNull(cookie, CONSENT_COOKIE).joinToString("; "))
@@ -345,7 +341,7 @@ internal class BotGuardPoTokenMinter private constructor(
                 Request
                     .Builder()
                     .url(url)
-                    .header("User-Agent", userAgent)
+                    .header("User-Agent", USER_AGENT)
                     .get()
                     .build()
             val body =
@@ -390,13 +386,12 @@ internal class BotGuardPoTokenMinter private constructor(
 
     @MainThread
     private fun destroyWebView() {
-        val _ =
-            runCatching {
-                webView.loadUrl("about:blank")
-                webView.removeJavascriptInterface(JS_INTERFACE)
-                webView.removeAllViews()
-                webView.destroy()
-            }
+        runCatching {
+            webView.loadUrl("about:blank")
+            webView.removeJavascriptInterface(JS_INTERFACE)
+            webView.removeAllViews()
+            webView.destroy()
+        }
     }
 
     companion object {
@@ -407,6 +402,9 @@ internal class BotGuardPoTokenMinter private constructor(
         private const val WEB_PAGE_URL = "https://www.youtube.com/watch"
         private const val CONSENT_COOKIE = "SOCS=CAI"
         private const val GOOGLE_API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
+        private const val USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val INITIALIZATION_TIMEOUT_MS = 17_000L
         private const val GENERATE_TIMEOUT_MS = 5_000L
         private const val EXPIRY_MARGIN_SECONDS = 600L
